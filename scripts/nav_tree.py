@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Rebuild the Guidebook sidebar as a game-like page tree.
+"""Rebuild the Guidebook sidebar like the in-game guidebook.
 
-Each guide entry that has children becomes an expandable folder that is
-also a link to its own page. Leaf entries are plain links.
+Scans every guideEntry prototype in the game prototypes (including fork
+folders such as _DV, _Euphoria and _Floof), creates missing pages, and
+builds the menu the same way the game does:
+- roots are entries that are not a child of another entry;
+- roots are sorted by priority, then by title;
+- children stay in the order of their parent's children list;
+- rule entries are hidden, except the core ruleset subtree.
 
 Usage: python scripts/nav_tree.py <game-repo-dir> <site-dir>
 """
@@ -15,7 +20,10 @@ import yaml
 
 GAME = Path(sys.argv[1] if len(sys.argv) > 1 else "_game")
 OUT = Path(sys.argv[2] if len(sys.argv) > 2 else "site")
-GB = GAME / "Resources/Prototypes/Guidebook"
+PROTO = GAME / "Resources" / "Prototypes"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build as B
 
 CSS = ("<style>"
        ".menu details.fld>summary>a{display:inline;padding:0;margin:0;color:inherit;"
@@ -24,15 +32,16 @@ CSS = ("<style>"
        ".menu details.fld>summary>a.current{color:var(--accent2);background:none}"
        "</style>")
 
-LINK_RE = re.compile(r'<a class="[^"]*"[^>]*href="([^"]+)\.html"[^>]*>([^<]*)</a>')
+LINK_RE = re.compile(r'<a class="[^"]*"[^>]*href="([^"]*)\.html"[^>]*>([^<]*)</a>')
+MENU_START = '<div class="menu">'
+CON_MARKER = '<div class="sec">Construction</div>'
 
 
 def load_entries():
     entries = {}
-    order = []
-    if not GB.is_dir():
-        return entries, order
-    for p in sorted(GB.glob("*.yml")):
+    if not PROTO.is_dir():
+        return entries
+    for p in sorted(PROTO.rglob("*.yml")):
         try:
             docs = yaml.safe_load(p.read_text(encoding="utf-8", errors="ignore")) or []
         except Exception:
@@ -41,24 +50,12 @@ def load_entries():
             continue
         for d in docs:
             if isinstance(d, dict) and d.get("type") == "guideEntry" and isinstance(d.get("id"), str):
-                eid = d["id"]
-                if eid not in entries:
-                    order.append(eid)
-                entries[eid] = d
-    for eid, d in entries.items():
-        par = d.get("parent")
-        if isinstance(par, str) and par in entries:
-            ch = entries[par].get("children")
-            if not isinstance(ch, list):
-                ch = []
-                entries[par]["children"] = ch
-            if eid not in ch:
-                ch.append(eid)
-    return entries, order
+                entries[d["id"]] = d
+    return entries
 
 
 def children_of(entries, eid):
-    ch = entries[eid].get("children")
+    ch = entries.get(eid, {}).get("children")
     if not isinstance(ch, list):
         return []
     out = []
@@ -79,29 +76,41 @@ def subtree_ids(entries, eid, seen=None):
     return seen
 
 
-def render_node(entries, eid, titles, active, depth, seen):
+def entry_title(eid, entries, loc, fallback):
+    e = entries.get(eid)
+    if e is None:
+        return fallback
+    try:
+        return html.escape(B.title(e, loc))
+    except Exception:
+        return fallback
+
+
+def render_node(entries, eid, titles, active, open_path, depth, allowed, seen):
     title = titles.get(eid, html.escape(eid))
     pad = 14 + depth * 14
     cur = " current" if eid == active else ""
-    kids = [c for c in children_of(entries, eid) if c in titles and c not in seen]
+    kids = [c for c in children_of(entries, eid)
+            if c in allowed and c in titles and c not in seen]
     if not kids:
         return '<a class="kid%s" style="padding-left:%dpx" href="%s.html">%s</a>' % (cur, pad + 16, eid, title)
-    is_open = active in subtree_ids(entries, eid)
+    is_open = eid in open_path
     out = ['<details class="fld"%s><summary style="padding-left:%dpx"><a class="pl%s" href="%s.html">%s</a></summary>' % (" open" if is_open else "", pad, cur, eid, title)]
     for c in kids:
-        out.append(render_node(entries, c, titles, active, depth + 1, seen | {eid}))
+        out.append(render_node(entries, c, titles, active, open_path, depth + 1, allowed, seen | {eid}))
     out.append("</details>")
     return "".join(out)
 
 
-def main():
-    entries, order = load_entries()
-    n = 0
+def extract_template():
+    """Find menu markup and Construction tail from an existing page."""
     for f in sorted(OUT.glob("*.html")):
-        s = f.read_text(encoding="utf-8")
-        if 'id="nav"' not in s or '<div class="menu">' not in s:
+        if f.stem == "index":
             continue
-        start = s.find('<div class="menu">')
+        s = f.read_text(encoding="utf-8", errors="ignore")
+        start = s.find(MENU_START)
+        if start < 0:
+            continue
         aside_end = s.find("</aside>", start)
         if aside_end < 0:
             continue
@@ -109,44 +118,123 @@ def main():
         if menu_end < 0:
             continue
         menu = s[start:menu_end + 6]
-        con_marker = '<div class="sec">Construction</div>'
-        con_pos = menu.find(con_marker)
-        gb_part = menu[:con_pos] if con_pos >= 0 else menu
-        titles = {}
-        for mid, mtitle in LINK_RE.findall(gb_part):
-            titles.setdefault(mid, mtitle)
-        active = f.stem
-        child_ids = set()
-        for eid in entries:
-            for c in children_of(entries, eid):
-                child_ids.add(c)
-        roots = [eid for eid in order if eid not in child_ids and eid in titles]
+        con_pos = menu.find(CON_MARKER)
+        if con_pos >= 0:
+            tail = menu[con_pos:]
+            tail = re.sub(r'(<a class="[^"]*) current"', r'\1"', tail)
+            tail = tail.replace('<details class="fld" open>', '<details class="fld">')
+        else:
+            tail = "</div>"
+        return menu, tail
+    return None, "</div>"
+
+
+def main():
+    entries = load_entries()
+    loc = B.load_locale()
+    template_menu, tail = extract_template()
+    if template_menu is None:
+        print("No built pages found")
+        return
+    titles = {}
+    gb_part = template_menu
+    con_pos = template_menu.find(CON_MARKER)
+    if con_pos >= 0:
+        gb_part = template_menu[:con_pos]
+    for mid, mtitle in LINK_RE.findall(gb_part):
+        titles.setdefault(mid, mtitle)
+    for eid in entries:
+        titles[eid] = entry_title(eid, entries, loc, html.escape(eid))
+
+    # Allowed ids: hide rule entries except the core ruleset subtree.
+    core = None
+    for cid in ("DeltaVRuleset", "DefaultRuleset"):
+        if cid in entries:
+            core = cid
+            break
+    if core is None:
+        for eid, d in entries.items():
+            if d.get("ruleEntry"):
+                core = eid
+                break
+    allowed = {eid for eid, d in entries.items() if not d.get("ruleEntry")}
+    if core:
+        allowed.add(core)
+        allowed |= subtree_ids(entries, core)
+
+    child_ids = set()
+    parents = {}
+    for eid in entries:
+        for c in children_of(entries, eid):
+            child_ids.add(c)
+            parents.setdefault(c, eid)
+
+    roots = [eid for eid in entries if eid not in child_ids and eid in allowed and eid in titles]
+    roots.sort(key=lambda e: (int(entries[e].get("priority") or 0), titles[e].lower()))
+    others = sorted([eid for eid in titles if eid not in entries], key=lambda x: titles[x].lower())
+
+    page_ids = [f.stem for f in sorted(OUT.glob("*.html")) if f.stem != "index"]
+    for eid in entries:
+        if eid not in page_ids:
+            page_ids.append(eid)
+
+    protos = None
+    images = set()
+    n = 0
+    for eid in page_ids:
+        open_path = set()
+        cur = eid
+        guard = 0
+        while cur and guard < 100:
+            open_path.add(cur)
+            cur = parents.get(cur)
+            guard += 1
+
+        parts = [MENU_START, '<div class="sec">Guidebook</div>']
         seen = set()
-        parts = ['<div class="sec">Guidebook</div>']
         for r in roots:
             if r in seen:
                 continue
-            parts.append(render_node(entries, r, titles, active, 0, seen))
+            parts.append(render_node(entries, r, titles, eid, open_path, 0, allowed, seen))
             seen |= subtree_ids(entries, r)
-        for r in order:
-            if r in seen or r not in titles:
-                continue
-            parts.append(render_node(entries, r, titles, active, 0, seen))
-            seen |= subtree_ids(entries, r)
-        others = sorted([eid for eid in titles if eid not in entries], key=lambda x: titles[x].lower())
         if others:
             parts.append('<div class="sec">Other pages</div>')
-            for eid in others:
-                cur = " current" if eid == active else ""
-                parts.append('<a class="kid%s" style="padding-left:30px" href="%s.html">%s</a>' % (cur, eid, titles[eid]))
-        if con_pos >= 0:
-            new_menu = '<div class="menu">' + "\n".join(parts) + "\n" + menu[con_pos:]
+            for oid in others:
+                oc = " current" if oid == eid else ""
+                parts.append('<a class="kid%s" style="padding-left:30px" href="%s.html">%s</a>' % (oc, oid, titles[oid]))
+        menu_html = "\n".join(parts) + "\n" + tail
+
+        f = OUT / (eid + ".html")
+        if f.exists():
+            s = f.read_text(encoding="utf-8", errors="ignore")
+            start = s.find(MENU_START)
+            if start >= 0:
+                aside_end = s.find("</aside>", start)
+                menu_end = s.rfind("</div>", start, aside_end)
+                if menu_end >= 0:
+                    s = s[:start] + menu_html + s[menu_end + 6:]
+            if "details.fld>summary>a" not in s:
+                s = s.replace("</head>", CSS + "</head>", 1)
+            f.write_text(s, encoding="utf-8")
         else:
-            new_menu = '<div class="menu">' + "\n".join(parts) + "\n</div>"
-        s = s[:start] + new_menu + s[menu_end + 6:]
-        if "details.fld>summary>a" not in s:
-            s = s.replace("</head>", CSS + "</head>", 1)
-        f.write_text(s, encoding="utf-8")
+            e = entries.get(eid, {})
+            xml_path = (e.get("text") or "").lstrip("/")
+            xf = B.RES / xml_path
+            if xml_path and xf.is_file():
+                if protos is None:
+                    protos = B.load_prototypes()
+                raw = xf.read_text(encoding="utf-8", errors="ignore")
+                try:
+                    body = B.xml_to_html(raw, images, protos, loc)
+                except Exception:
+                    body = "<p>Page could not be rendered.</p>"
+            else:
+                body = "<p>Page text not found: %s</p>" % html.escape(xml_path)
+            plain_title = B.title(entries[eid], loc) if eid in entries else eid
+            s = B.render(plain_title, body, menu_html)
+            if "details.fld>summary>a" not in s:
+                s = s.replace("</head>", CSS + "</head>", 1)
+            f.write_text(s, encoding="utf-8")
         n += 1
     print("Page tree rebuilt in %d pages" % n)
 
