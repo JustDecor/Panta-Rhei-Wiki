@@ -33,8 +33,7 @@ jobs:
           path: _game
           sparse-checkout: |
             Resources/ServerInfo
-            Resources/Prototypes/Guidebook
-            Resources/Prototypes/Recipes/Construction/Graphs
+            Resources/Prototypes
             Resources/Locale
             Resources/Textures
           sparse-checkout-cone-mode: false
