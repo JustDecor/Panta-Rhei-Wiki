@@ -36,6 +36,7 @@ jobs:
             Resources/Prototypes
             Resources/Locale
             Resources/Textures
+            Resources/Fonts
           sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:
