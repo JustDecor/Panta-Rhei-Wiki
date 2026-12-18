@@ -18,7 +18,8 @@ RES = GAME / "Resources"
 
 def load_locale():
     strings = {}
-    for p in (RES / "Locale").rglob("*.ftl"):
+    paths = sorted((RES / "Locale").rglob("*.ftl"), key=lambda p: (0 if "en-US" in p.parts else 1, str(p)))
+    for p in paths:
         for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
             if "=" in line and not line.lstrip().startswith("#"):
                 k, v = line.split("=", 1)
@@ -54,9 +55,11 @@ def copy_img(src, images):
 
 
 def xml_to_html(raw, images):
-    t = "\n".join(l for l in raw.splitlines() if not l.lstrip().startswith("#"))
+    t = "\n".join(l for l in raw.splitlines() if not l.lstrip().startswith("#") or l.lstrip().startswith("# ") or l.lstrip().startswith("## "))
+    t = re.sub(r"(?m)^(#{1,6})[ ]+(.+)$", lambda m: "[head=%d]%s[/head]" % (min(len(m.group(1)), 5), m.group(2).strip()), t)
     t = re.sub(r'<icon[ ]+src="([^"]+)"[ ]*/>', r'[icon src="\1"/]', t)
     t = re.sub(r'<GuideEntityEmbed[ ]+Entity="([^"]+)"[ ]*/>', r'[[ENT:\1]]', t)
+    t = re.sub(r'</?[A-Za-z][^>]*>', "", t)
 
     def img(m):
         r = copy_img(m.group(1), images)
@@ -83,6 +86,7 @@ def xml_to_html(raw, images):
         if p:
             parts.append("<p>%s</p>" % p)
     b = "\n".join(parts)
+    b = re.sub(r"<p>(<h[2-6]>.*?</h[2-6]>)</p>", lambda m: m.group(1), b)
     b = re.sub(r"\[\[IMG:([^]]+)\]\]", lambda m: '<img src="%s" alt="">' % m.group(1), b)
     b = re.sub(r"\[\[ENT:([^]]+)\]\]", lambda m: "<code>%s</code>" % m.group(1), b)
     b = re.sub(r"\[\[LINK:([^:]+):([^]]*)\]\]", lambda m: '<a class="wl" href="%s.html">%s</a>' % (m.group(1), m.group(2)), b)
