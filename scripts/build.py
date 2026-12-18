@@ -98,11 +98,16 @@ def load_prototypes():
 
 def proto_name(pid, protos, loc):
     try:
+        n = None
         if isinstance(pid, str) and pid in protos:
             n = protos[pid].get("name")
-            if isinstance(n, str) and n:
-                return loc.get(n, n)
-        return pretty(pid)
+        if isinstance(n, str) and n:
+            name = loc.get(n, n)
+            if "{" in name or "->" in name or "\n" in name:
+                key = n[6:] if n.startswith("stack-") else n
+                return pretty(key).replace("-", " ")
+            return name
+        return pretty(pid).replace("-", " ")
     except Exception:
         return pretty(pid)
 
@@ -149,7 +154,7 @@ def load_graphs():
         for d in docs:
             if isinstance(d, dict) and d.get("type") == "constructionGraph" and isinstance(d.get("id"), str):
                 rel = p.relative_to(root).with_suffix("")
-                key = "graph-" + str(rel).replace("/", "-").replace("\\", "-")
+                key = "graph-" + str(rel).replace("/", "-")
                 graphs.append({"key": key, "id": d["id"], "folder": rel.parts[0] if len(rel.parts) > 1 else "other", "doc": d})
     return graphs
 
@@ -201,7 +206,9 @@ def xml_to_html(raw, images, protos, loc):
         return "[[LINK|%s|%s]]" % (target, label)
 
     t = re.sub(r'\[textlink=(?:"([^"]*)"|([^] ]+))[ ]+link="([^"]+)"[ ]*/?\]', link, t)
+    t = t.replace("\\n", "\n")
     t = html.escape(t, quote=False)
+    t = t.replace("[bolditalic]", "<b><i>").replace("[/bolditalic]", "</i></b>")
     t = t.replace("[bold]", "<b>").replace("[/bold]", "</b>")
     t = t.replace("[italic]", "<i>").replace("[/italic]", "</i>")
     t = re.sub(r"\[color=([^] ]+)\]", lambda m: '<span style="color:%s">' % m.group(1), t)
