@@ -46,7 +46,13 @@ def load_locale():
 def load_entries():
     entries = {}
     for p in sorted((RES / "Prototypes/Guidebook").rglob("*.yml")):
-        for d in yaml.safe_load(p.read_text(encoding="utf-8", errors="ignore")) or []:
+        try:
+            docs = yaml.safe_load(p.read_text(encoding="utf-8", errors="ignore")) or []
+        except Exception:
+            continue
+        if not isinstance(docs, list):
+            continue
+        for d in docs:
             if isinstance(d, dict) and d.get("type") == "guideEntry" and "id" in d:
                 entries[d["id"]] = d
     return entries
@@ -161,7 +167,12 @@ def load_graphs():
 
 def title(entry, loc):
     key = entry.get("name") or entry["id"]
-    return loc.get(key, entry["id"])
+    t = loc.get(key)
+    if t:
+        return t
+    if entry.get("_raw_title"):
+        return entry["_raw_title"]
+    return entry["id"]
 
 
 def copy_img(src, images):
@@ -269,59 +280,62 @@ def graph_to_html(g, protos, loc, images):
     return '<h2>%s</h2><p class="lead">Construction graph <code>%s</code>. Rows show how one item turns into another.</p>%s' % (html.escape(g["id"]), html.escape(g["id"]), table)
 
 
-def collect_roots(entries):
-    kids = set()
-    for e in entries.values():
-        for c in e.get("children") or []:
-            if c in entries:
-                kids.add(c)
-    return sorted((i for i in entries if i not in kids), key=lambda i: (entries[i].get("priority", 100), i))
+def folder_path(entry):
+    """Return the folder parts of the entry's XML file, in game folder order."""
+    rel = (entry.get("text") or "").lstrip("/")
+    for pref in ("ServerInfo/Guidebook/", "ServerInfo/", "Guidebook/"):
+        if rel.startswith(pref):
+            rel = rel[len(pref):]
+            break
+    parts = rel.split("/")[:-1] if rel else []
+    parts = [p for p in parts if p]
+    return parts or ["Other"]
 
 
-def parent_map(entries):
-    pm = {}
-    for eid, e in entries.items():
-        for c in e.get("children") or []:
-            if c in entries:
-                pm.setdefault(c, eid)
-    return pm
+def build_tree(pages, loc):
+    tree = {"folders": {}, "files": []}
+    for eid, e in pages.items():
+        node = tree
+        for fname in folder_path(e):
+            node = node["folders"].setdefault(fname, {"folders": {}, "files": []})
+        node["files"].append({"id": eid, "title": title(e, loc)})
+    return tree
 
 
-def kids_html(entries, loc, ids, active):
+def tree_html(node, active, active_path, depth=0):
     out = []
-    for i in ids:
-        cls = "kid" + (" current" if i == active else "")
-        out.append('<a class="%s" href="%s.html">%s</a>' % (cls, i, html.escape(title(entries[i], loc))))
-        kids = [c for c in (entries[i].get("children") or []) if c in entries]
-        if kids:
-            out.append('<div class="kids">%s</div>' % kids_html(entries, loc, kids, active))
+    pad = 14 + depth * 14
+    for name in sorted(node["folders"], key=lambda s: s.lower()):
+        sub = node["folders"][name]
+        is_open = active is not None and depth < len(active_path) and active_path[depth] == name
+        label = html.escape(name.replace("_", " ").replace("-", " "))
+        out.append('<details class="fld"%s><summary style="padding-left:%dpx">%s</summary>' % (" open" if is_open else "", pad, label))
+        out.append(tree_html(sub, active, active_path, depth + 1))
+        out.append("</details>")
+    for f in sorted(node["files"], key=lambda x: x["title"].lower()):
+        cls = "kid" + (" current" if f["id"] == active else "")
+        out.append('<a class="%s" style="padding-left:%dpx" href="%s.html">%s</a>' % (cls, pad + 16, f["id"], html.escape(f["title"])))
     return "".join(out)
 
 
-def sidebar(entries, loc, roots, active, graphs, active_graph, pm):
-    chain = set()
-    cur = active
-    while cur in pm:
-        chain.add(pm[cur])
-        cur = pm[cur]
+def sidebar(pages, loc, tree, active, active_path, graphs, active_graph, active_folder):
     parts = ['<div class="menu">']
-    for root in roots:
-        open_root = root == active or root in chain
-        cls = "root" + (" open" if open_root else "") + (" current" if root == active else "")
-        parts.append('<a class="%s" href="%s.html">%s</a>' % (cls, root, html.escape(title(entries[root], loc))))
-        if open_root:
-            kids = [c for c in (entries[root].get("children") or []) if c in entries]
-            if kids:
-                parts.append('<div class="kids">%s</div>' % kids_html(entries, loc, kids, active))
+    parts.append('<div class="sec">Guidebook</div>')
+    parts.append(tree_html(tree, active, active_path))
     if graphs:
         parts.append('<div class="sec">Construction</div>')
         folder = None
         for g in graphs:
             if g["folder"] != folder:
+                if folder is not None:
+                    parts.append("</details>")
                 folder = g["folder"]
-                parts.append('<div class="folder">%s</div>' % html.escape(pretty(folder)))
+                is_open = (folder == active_folder)
+                parts.append('<details class="fld"%s><summary style="padding-left:14px">%s</summary>' % (" open" if is_open else "", html.escape(pretty(folder))))
             cls = "g" + (" current" if g["key"] == active_graph else "")
             parts.append('<a class="%s" href="%s.html">%s</a>' % (cls, g["key"], html.escape(pretty(g["id"]))))
+        if folder is not None:
+            parts.append("</details>")
     parts.append("</div>")
     return "\n".join(parts)
 
@@ -330,24 +344,29 @@ CSS = """:root{--bg:#0d0f13;--panel:#151920;--panel2:#1b212b;--line:#2b3442;--tx
 *{box-sizing:border-box}
 body{margin:0;background:radial-gradient(circle at 50% 0,#1b2634,#0b0d11 70%);color:var(--txt);font-family:'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:1.6;min-height:100vh}
 .app{display:flex;max-width:1240px;margin:0 auto;min-height:100vh;background:var(--panel);border-left:1px solid var(--line);border-right:1px solid var(--line);box-shadow:0 0 40px rgba(0,0,0,.6)}
-aside{width:270px;flex:0 0 270px;background:linear-gradient(180deg,#141922,#10141b);border-right:1px solid var(--line);position:sticky;top:0;height:100vh;overflow-y:auto;padding:14px 0}
+aside{width:280px;flex:0 0 280px;background:linear-gradient(180deg,#141922,#10141b);border-right:1px solid var(--line);position:sticky;top:0;height:100vh;overflow-y:auto;padding:14px 0 40px}
 .logo{padding:4px 16px 14px;font-size:17px;font-weight:700;color:#fff;letter-spacing:.02em;border-bottom:1px solid var(--line);margin-bottom:8px}
 .logo span{display:block;font-size:11px;color:var(--accent);text-transform:uppercase;letter-spacing:.14em}
 .menu a{display:block;text-decoration:none;color:#b8c3cf;padding:7px 16px;font-size:14px;border-left:3px solid transparent}
 .menu a:hover{background:#1d2531;color:#fff}
 .menu a.current{background:#1f2c3b;color:var(--accent2);border-left-color:var(--accent)}
-.menu a.root{font-weight:600;color:#dbe4ee}
-.menu a.root.current{color:var(--accent2);border-left-color:var(--accent)}
-.menu a.root.open:not(.current){border-left-color:#31465c}
-.menu .kid{padding-left:30px;font-size:13px}
-.menu .kids .kids .kid{padding-left:44px}
-.menu .kids .kids .kids .kid{padding-left:58px}
+.menu a.kid{font-size:13px;padding-top:5px;padding-bottom:5px}
+.menu a.g{padding:5px 16px 5px 30px;font-size:13px}
+.menu details.fld{margin:0}
+.menu details.fld>summary{cursor:pointer;list-style:none;padding:7px 16px 7px 14px;font-size:13px;font-weight:600;color:#dbe4ee;border-left:3px solid transparent;user-select:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.menu details.fld>summary::-webkit-details-marker{display:none}
+.menu details.fld>summary::before{content:"\25B8";display:inline-block;width:14px;font-size:10px;color:#6f7f92;transition:transform .15s}
+.menu details.fld[open]>summary::before{transform:rotate(90deg);color:var(--accent)}
+.menu details.fld>summary:hover{background:#1d2531;color:#fff}
+.menu details.fld details.fld>summary{font-weight:500}
 .menu .sec{margin:16px 16px 4px;padding-top:12px;border-top:1px solid var(--line);font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--accent)}
-.menu .folder{padding:9px 16px 2px;font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.08em}
-.menu a.g{padding:5px 16px 5px 26px;font-size:13px}
+.menu .sec:first-child{margin-top:4px;padding-top:0;border-top:0}
 main{flex:1;min-width:0;display:flex;flex-direction:column}
-.top{padding:22px 44px 0;font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.14em}
-.doc{padding:6px 44px 56px;max-width:920px}
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;padding:10px 44px;background:rgba(13,15,19,.88);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.14em;min-width:0}
+.menubtn{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;flex:0 0 36px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--accent2);font-size:18px;line-height:1;cursor:pointer;padding:0}
+.menubtn:hover{background:#243043;color:#fff}
+.pagetitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doc{padding:10px 44px 56px;max-width:920px}
 h1,h2,h3,h4{color:var(--accent2);font-weight:600;line-height:1.3;margin:1.1em 0 .4em}
 h2{font-size:25px;border-bottom:1px solid var(--line);padding-bottom:8px}
 h3{font-size:19px}h4{font-size:16px;color:#a9d8f0}
@@ -364,16 +383,39 @@ table{width:100%;border-collapse:collapse;margin:14px 0;background:var(--panel2)
 th{background:#1f2a38;color:var(--accent2);text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.08em}
 th,td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:middle;font-size:14px}
 hr{border:0;border-top:1px solid var(--line);margin:6px 0}
-@media(max-width:800px){.app{flex-direction:column}aside{position:static;width:100%;height:auto;flex:none;border-right:0;border-bottom:1px solid var(--line)}.doc,.top{padding-left:18px;padding-right:18px}}"""
+.backdrop{display:none}
+@media(min-width:801px){body.nav-closed aside{display:none}}
+@media(max-width:800px){.app{flex-direction:column}aside{position:fixed;top:0;left:0;bottom:0;height:100vh;width:min(86vw,310px);flex:none;z-index:60;transform:translateX(-105%);transition:transform .2s ease;border-right:1px solid var(--line);border-bottom:0;padding:14px 0 40px}body.nav-open aside{transform:none;box-shadow:0 0 60px rgba(0,0,0,.8)}body.nav-open .backdrop{display:block}.backdrop{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:55}.topbar{padding:8px 14px}.doc{padding:6px 16px 56px}h2{font-size:22px}th,td{padding:7px 8px;font-size:13px}}"""
+
+JS = """<script>
+(function(){
+  var btn=document.getElementById('menubtn'),bd=document.getElementById('backdrop');
+  try{ if(localStorage.getItem('navclosed')==='1') document.body.classList.add('nav-closed'); }catch(e){}
+  btn.addEventListener('click',function(){
+    if(window.matchMedia('(max-width:800px)').matches){
+      document.body.classList.toggle('nav-open');
+    } else {
+      var closed=document.body.classList.toggle('nav-closed');
+      try{ localStorage.setItem('navclosed',closed?'1':'0'); }catch(e){}
+    }
+  });
+  bd.addEventListener('click',function(){ document.body.classList.remove('nav-open'); });
+  document.querySelectorAll('aside a').forEach(function(a){
+    a.addEventListener('click',function(){ document.body.classList.remove('nav-open'); });
+  });
+})();
+</script>"""
 
 
 def render(page_title, body, nav):
     return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
             "<title>%s</title><style>%s</style></head>\n"
-            "<body><div class=\"app\"><aside><div class=\"logo\">Panta-Rhei<span>Guidebook</span></div>%s</aside>\n"
-            "<main><div class=\"top\">%s</div><article class=\"doc\">%s</article></main></div></body></html>"
-            % (html.escape(page_title), CSS, nav, html.escape(page_title), body))
+            "<body><div class=\"app\"><aside id=\"nav\"><div class=\"logo\">Panta-Rhei<span>Guidebook</span></div>%s</aside>\n"
+            "<div class=\"backdrop\" id=\"backdrop\"></div>\n"
+            "<main><header class=\"topbar\"><button class=\"menubtn\" id=\"menubtn\" type=\"button\" aria-label=\"Toggle menu\">&#9776;</button><span class=\"pagetitle\">%s</span></header>"
+            "<article class=\"doc\">%s</article></main></div>%s</body></html>"
+            % (html.escape(page_title), CSS, nav, html.escape(page_title), body, JS))
 
 
 def main():
@@ -387,10 +429,25 @@ def main():
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True)
-    roots = collect_roots(entries)
-    pm = parent_map(entries)
+    pages = dict(entries)
+    known = set()
+    for e in entries.values():
+        t = (e.get("text") or "").lstrip("/")
+        if t:
+            known.add(t)
+    root_xml = RES / "ServerInfo"
+    if root_xml.exists():
+        for f in sorted(root_xml.rglob("*.xml")):
+            rel = f.relative_to(RES).as_posix()
+            if rel in known:
+                continue
+            pid = "file-" + re.sub(r"[^a-z0-9]+", "-", rel.lower()).strip("-")
+            label = pretty(f.stem.replace("-", " ").replace("_", " "))
+            pages[pid] = {"id": pid, "name": None, "_raw_title": label, "text": "/" + rel}
     images = set()
-    for eid, e in entries.items():
+    tree = build_tree(pages, loc)
+    paths = {pid: folder_path(e) for pid, e in pages.items()}
+    for eid, e in pages.items():
         xml_path = (e.get("text") or "").lstrip("/")
         f = RES / xml_path
         if xml_path and f.is_file():
@@ -402,10 +459,10 @@ def main():
                 body = "<pre>%s</pre>" % html.escape(raw)
         else:
             body = "<p>Page text not found: %s</p>" % html.escape(xml_path)
-        nav = sidebar(entries, loc, roots, eid, graphs, None, pm)
+        nav = sidebar(pages, loc, tree, eid, paths.get(eid, []), graphs, None, None)
         (OUT / (eid + ".html")).write_text(render(title(e, loc), body, nav), encoding="utf-8")
     for g in graphs:
-        nav = sidebar(entries, loc, roots, None, graphs, g["key"], pm)
+        nav = sidebar(pages, loc, tree, None, [], graphs, g["key"], g["folder"])
         nav_title = "%s / %s" % (pretty(g["folder"]), pretty(g["id"]))
         try:
             gbody = graph_to_html(g, protos, loc, images)
@@ -413,11 +470,11 @@ def main():
             print("Failed graph %s: %s" % (g["key"], traceback.format_exc().splitlines()[-1]))
             gbody = "<p>Graph could not be rendered.</p>"
         (OUT / (g["key"] + ".html")).write_text(render(nav_title, gbody, nav), encoding="utf-8")
-    first = roots[0] if roots else next(iter(entries))
+    first = next((i for i, e in entries.items() if not [x for x in entries.values() if i in (x.get("children") or [])]), None) or next(iter(entries))
     (OUT / "index.html").write_text(
         '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=%s.html"><a href="%s.html">Open wiki</a>' % (first, first),
         encoding="utf-8")
-    print("Built %d pages, %d graphs, %d images, %d prototypes" % (len(entries), len(graphs), len(images), len(protos)))
+    print("Built %d pages, %d graphs, %d images, %d prototypes" % (len(pages), len(graphs), len(images), len(protos)))
 
 
 if __name__ == "__main__":
