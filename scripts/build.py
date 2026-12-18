@@ -55,6 +55,69 @@ def pretty(name):
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(name))
 
 
+def load_prototypes():
+    """Collect entity and stack names and sprites from prototype YAML files."""
+    protos = {}
+    root = RES / "Prototypes"
+    if not root.exists():
+        return protos
+    for p in root.rglob("*.yml"):
+        try:
+            docs = yaml.safe_load(p.read_text(encoding="utf-8", errors="ignore")) or []
+        except Exception:
+            continue
+        if not isinstance(docs, list):
+            continue
+        for d in docs:
+            if not isinstance(d, dict) or "id" not in d:
+                continue
+            t = str(d.get("type", ""))
+            if not t.startswith("entity") and t != "stack":
+                continue
+            info = protos.setdefault(d["id"], {"name": None, "sprite": None, "state": None})
+            if isinstance(d.get("name"), str):
+                info["name"] = d["name"]
+            for comp in d.get("components") or []:
+                if isinstance(comp, dict) and comp.get("type") == "Sprite":
+                    sp, st = comp.get("sprite"), comp.get("state")
+                    if not sp and comp.get("layers"):
+                        layer = comp["layers"][0]
+                        if isinstance(layer, dict):
+                            sp, st = layer.get("sprite"), layer.get("state")
+                    if sp:
+                        info["sprite"] = str(sp)
+                        info["state"] = str(st) if st else None
+    return protos
+
+
+def proto_name(pid, protos, loc):
+    info = protos.get(pid) or {}
+    n = info.get("name")
+    if n:
+        return loc.get(n, n)
+    return pretty(pid)
+
+
+def proto_icon(pid, protos, images):
+    info = protos.get(pid) or {}
+    sp, st = info.get("sprite"), info.get("state")
+    if not sp:
+        return None
+    rel = sp.lstrip("/")
+    folder = RES / "Textures" / rel
+    if folder.is_dir():
+        state = st or "icon"
+        f = folder / (state + ".png")
+        if f.is_file():
+            out_rel = "assets/sprites/" + rel + "/" + state + ".png"
+            target = OUT / out_rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(f, target)
+            images.add(out_rel)
+            return out_rel
+    return None
+
+
 def load_graphs():
     graphs = []
     root = RES / "Prototypes/Recipes/Construction/Graphs"
@@ -94,7 +157,7 @@ def copy_img(src, images):
     return None
 
 
-def xml_to_html(raw, images):
+def xml_to_html(raw, images, protos, loc):
     t = "\n".join(l for l in raw.splitlines() if not l.lstrip().startswith("#") or l.lstrip().startswith("# ") or l.lstrip().startswith("## "))
     t = re.sub(r"(?m)^(#{1,6})[ ]+(.+)$", lambda m: "[head=%d]%s[/head]" % (min(len(m.group(1)), 5), m.group(2).strip()), t)
     t = re.sub(r'<icon[ ]+src="([^"]+)"[ ]*/>', r'[icon src="\1"/]', t)
@@ -131,24 +194,43 @@ def xml_to_html(raw, images):
     b = "\n".join(parts)
     b = re.sub(r"<p>(<h[2-6]>.*?</h[2-6]>)</p>", lambda m: m.group(1), b)
     b = re.sub(r"\[\[IMG\|([^]]+)\]\]", lambda m: '<img src="%s" alt="">' % m.group(1), b)
-    b = re.sub(r"\[\[ENT\|([^]]+)\]\]", lambda m: "<code>%s</code>" % m.group(1), b)
+
+    def ent(m):
+        pid = m.group(1)
+        icon = proto_icon(pid, protos, images)
+        name = html.escape(proto_name(pid, protos, loc))
+        if icon:
+            return '<span class="ent"><img class="ic" src="%s" alt="">%s</span>' % (icon, name)
+        return '<span class="ent">%s</span>' % name
+
+    b = re.sub(r"\[\[ENT\|([^]]+)\]\]", ent, b)
     b = re.sub(r"\[\[EXT\|([^|]+)\|([^]]*)\]\]", lambda m: '<a class="wl" href="%s" target="_blank" rel="noopener">%s</a>' % (m.group(1), m.group(2)), b)
     b = re.sub(r"\[\[LINK\|([^|]+)\|([^]]*)\]\]", lambda m: '<a class="wl" href="%s.html">%s</a>' % (m.group(1), m.group(2)), b)
     return b
 
 
-def graph_to_html(g):
+def graph_to_html(g, protos, loc, images):
     doc = g["doc"]
     nodes = doc.get("graph") or []
-    names = {}
+    ids = {}
     for n in nodes:
         if isinstance(n, dict) and n.get("entity"):
-            names[n.get("node")] = pretty(n["entity"])
+            ids[n.get("node")] = n["entity"]
+
+    def item(node_id):
+        pid = ids.get(node_id)
+        if not pid:
+            return html.escape(pretty(node_id or "?"))
+        icon = proto_icon(pid, protos, images)
+        name = html.escape(proto_name(pid, protos, loc))
+        if icon:
+            return '<span class="ent"><img class="ic" src="%s" alt="">%s</span>' % (icon, name)
+        return '<span class="ent">%s</span>' % name
+
     rows = []
     for n in nodes:
         if not isinstance(n, dict):
             continue
-        src = names.get(n.get("node"), pretty(n.get("node", "?")))
         for e in n.get("edges") or []:
             if not isinstance(e, dict):
                 continue
@@ -158,15 +240,14 @@ def graph_to_html(g):
                     continue
                 bits = []
                 if s.get("material"):
-                    bits.append("<b>%s</b> × %s" % (pretty(s["material"]), s.get("amount", "?")))
+                    bits.append("<b>%s</b> × %s" % (html.escape(proto_name(s["material"], protos, loc)), s.get("amount", "?")))
                 if s.get("tool"):
-                    bits.append("tool: %s" % pretty(s["tool"]))
+                    bits.append("tool: %s" % html.escape(pretty(s["tool"])))
                 if s.get("doAfter"):
                     bits.append("%ss" % s["doAfter"])
                 if bits:
                     steps.append(" · ".join(bits))
-            target = names.get(e.get("to"), pretty(e.get("to", "?")))
-            rows.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (html.escape(src), "<br>".join(steps) or "—", html.escape(target)))
+            rows.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (item(n.get("node")), "<br>".join(steps) or "—", item(e.get("to"))))
     table = '<table><tr><th>From</th><th>Steps</th><th>To</th></tr>%s</table>' % "".join(rows)
     return '<h2>%s</h2><p class="lead">Construction graph <code>%s</code>. Rows show how one item turns into another.</p>%s' % (html.escape(g["id"]), html.escape(g["id"]), table)
 
@@ -260,9 +341,11 @@ a.wl:hover{color:#fff;border-bottom-style:solid}
 kbd{display:inline-block;background:#232c39;border:1px solid #3a4658;border-bottom-width:2px;border-radius:4px;padding:0 6px;font-family:Consolas,monospace;font-size:12px;color:#e6eef6}
 code{background:#222a35;border-radius:4px;padding:1px 6px;font-family:Consolas,monospace;font-size:13px;color:#ffd479}
 img{max-width:100%;border-radius:6px}
+.ent{display:inline-flex;align-items:center;gap:7px;background:#1c2430;border:1px solid var(--line);border-radius:6px;padding:1px 9px 1px 4px;margin:2px 2px;font-size:13px;vertical-align:middle;color:#dbe4ee}
+.ic{width:28px;height:28px;image-rendering:pixelated;object-fit:contain;flex:0 0 28px}
 table{width:100%;border-collapse:collapse;margin:14px 0;background:var(--panel2);border:1px solid var(--line);border-radius:8px;overflow:hidden}
 th{background:#1f2a38;color:var(--accent2);text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.08em}
-th,td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top;font-size:14px}
+th,td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:middle;font-size:14px}
 hr{border:0;border-top:1px solid var(--line);margin:6px 0}
 @media(max-width:800px){.app{flex-direction:column}aside{position:static;width:100%;height:auto;flex:none;border-right:0;border-bottom:1px solid var(--line)}.doc,.top{padding-left:18px;padding-right:18px}}"""
 
@@ -281,6 +364,7 @@ def main():
     entries = load_entries()
     if not entries:
         sys.exit("No guide entries found in %s" % (RES / "Prototypes/Guidebook"))
+    protos = load_prototypes()
     graphs = load_graphs()
     if OUT.exists():
         shutil.rmtree(OUT)
@@ -292,7 +376,7 @@ def main():
         xml_path = (e.get("text") or "").lstrip("/")
         f = RES / xml_path
         if xml_path and f.is_file():
-            body = xml_to_html(f.read_text(encoding="utf-8", errors="ignore"), images)
+            body = xml_to_html(f.read_text(encoding="utf-8", errors="ignore"), images, protos, loc)
         else:
             body = "<p>Page text not found: %s</p>" % html.escape(xml_path)
         nav = sidebar(entries, loc, roots, eid, graphs, None, pm)
@@ -300,12 +384,12 @@ def main():
     for g in graphs:
         nav = sidebar(entries, loc, roots, None, graphs, g["key"], pm)
         nav_title = "%s / %s" % (pretty(g["folder"]), pretty(g["id"]))
-        (OUT / (g["key"] + ".html")).write_text(render(nav_title, graph_to_html(g), nav), encoding="utf-8")
+        (OUT / (g["key"] + ".html")).write_text(render(nav_title, graph_to_html(g, protos, loc, images), nav), encoding="utf-8")
     first = roots[0] if roots else next(iter(entries))
     (OUT / "index.html").write_text(
         '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=%s.html"><a href="%s.html">Open wiki</a>' % (first, first),
         encoding="utf-8")
-    print("Built %d pages, %d graphs, %d images" % (len(entries), len(graphs), len(images)))
+    print("Built %d pages, %d graphs, %d images, %d prototypes" % (len(entries), len(graphs), len(images), len(protos)))
 
 
 if __name__ == "__main__":
