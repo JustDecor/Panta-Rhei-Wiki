@@ -98,18 +98,21 @@ def xml_to_html(raw, images):
     t = "\n".join(l for l in raw.splitlines() if not l.lstrip().startswith("#") or l.lstrip().startswith("# ") or l.lstrip().startswith("## "))
     t = re.sub(r"(?m)^(#{1,6})[ ]+(.+)$", lambda m: "[head=%d]%s[/head]" % (min(len(m.group(1)), 5), m.group(2).strip()), t)
     t = re.sub(r'<icon[ ]+src="([^"]+)"[ ]*/>', r'[icon src="\1"/]', t)
-    t = re.sub(r'<GuideEntityEmbed[ ]+Entity="([^"]+)"[ ]*/>', r'[[ENT:\1]]', t)
+    t = re.sub(r'<GuideEntityEmbed[ ]+Entity="([^"]+)"[ ]*/>', r'[[ENT|\1]]', t)
     t = re.sub(r'</?[A-Za-z][^>]*>', "", t)
 
     def img(m):
         r = copy_img(m.group(1), images)
-        return "[[IMG:%s]]" % r if r else ""
+        return "[[IMG|%s]]" % r if r else ""
 
     t = re.sub(r'\[icon[ ]+src="([^"]+)"[ ]*/?\]', img, t)
 
     def link(m):
         label = m.group(1) or m.group(2)
-        return "[[LINK:%s:%s]]" % (m.group(3), label)
+        target = m.group(3)
+        if target.startswith("http://") or target.startswith("https://"):
+            return "[[EXT|%s|%s]]" % (target, label)
+        return "[[LINK|%s|%s]]" % (target, label)
 
     t = re.sub(r'\[textlink=(?:"([^"]*)"|([^] ]+))[ ]+link="([^"]+)"[ ]*/?\]', link, t)
     t = html.escape(t, quote=False)
@@ -127,9 +130,10 @@ def xml_to_html(raw, images):
             parts.append("<p>%s</p>" % p)
     b = "\n".join(parts)
     b = re.sub(r"<p>(<h[2-6]>.*?</h[2-6]>)</p>", lambda m: m.group(1), b)
-    b = re.sub(r"\[\[IMG:([^]]+)\]\]", lambda m: '<img src="%s" alt="">' % m.group(1), b)
-    b = re.sub(r"\[\[ENT:([^]]+)\]\]", lambda m: "<code>%s</code>" % m.group(1), b)
-    b = re.sub(r"\[\[LINK:([^:]+):([^]]*)\]\]", lambda m: '<a class="wl" href="%s.html">%s</a>' % (m.group(1), m.group(2)), b)
+    b = re.sub(r"\[\[IMG\|([^]]+)\]\]", lambda m: '<img src="%s" alt="">' % m.group(1), b)
+    b = re.sub(r"\[\[ENT\|([^]]+)\]\]", lambda m: "<code>%s</code>" % m.group(1), b)
+    b = re.sub(r"\[\[EXT\|([^|]+)\|([^]]*)\]\]", lambda m: '<a class="wl" href="%s" target="_blank" rel="noopener">%s</a>' % (m.group(1), m.group(2)), b)
+    b = re.sub(r"\[\[LINK\|([^|]+)\|([^]]*)\]\]", lambda m: '<a class="wl" href="%s.html">%s</a>' % (m.group(1), m.group(2)), b)
     return b
 
 
@@ -154,17 +158,17 @@ def graph_to_html(g):
                     continue
                 bits = []
                 if s.get("material"):
-                    bits.append("%s × %s" % (pretty(s["material"]), s.get("amount", "?")))
+                    bits.append("<b>%s</b> × %s" % (pretty(s["material"]), s.get("amount", "?")))
                 if s.get("tool"):
                     bits.append("tool: %s" % pretty(s["tool"]))
                 if s.get("doAfter"):
                     bits.append("%ss" % s["doAfter"])
                 if bits:
-                    steps.append("<br>".join(bits))
+                    steps.append(" · ".join(bits))
             target = names.get(e.get("to"), pretty(e.get("to", "?")))
-            rows.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (html.escape(src), "<hr>".join(steps) or "—", html.escape(target)))
+            rows.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (html.escape(src), "<br>".join(steps) or "—", html.escape(target)))
     table = '<table><tr><th>From</th><th>Steps</th><th>To</th></tr>%s</table>' % "".join(rows)
-    return '<h2>%s</h2><p>Construction graph <code>%s</code>.</p>%s' % (html.escape(g["id"]), html.escape(g["id"]), table)
+    return '<h2>%s</h2><p class="lead">Construction graph <code>%s</code>. Rows show how one item turns into another.</p>%s' % (html.escape(g["id"]), html.escape(g["id"]), table)
 
 
 def collect_roots(entries):
@@ -176,46 +180,100 @@ def collect_roots(entries):
     return sorted((i for i in entries if i not in kids), key=lambda i: (entries[i].get("priority", 100), i))
 
 
-def sidebar(entries, loc, ids, active, depth=0):
+def parent_map(entries):
+    pm = {}
+    for eid, e in entries.items():
+        for c in e.get("children") or []:
+            if c in entries:
+                pm.setdefault(c, eid)
+    return pm
+
+
+def kids_html(entries, loc, ids, active):
     out = []
     for i in ids:
-        e = entries[i]
-        cls = ("child " if depth else "") + ("active" if i == active else "")
-        out.append('<a class="%s" href="%s.html">%s</a>' % (cls.strip(), i, html.escape(title(e, loc))))
-        kids = [c for c in (e.get("children") or []) if c in entries]
+        cls = "kid" + (" current" if i == active else "")
+        out.append('<a class="%s" href="%s.html">%s</a>' % (cls, i, html.escape(title(entries[i], loc))))
+        kids = [c for c in (entries[i].get("children") or []) if c in entries]
         if kids:
-            out.append(sidebar(entries, loc, kids, active, depth + 1))
-    return "\n".join(out)
+            out.append('<div class="kids">%s</div>' % kids_html(entries, loc, kids, active))
+    return "".join(out)
 
 
-def graph_nav(graphs, active):
-    if not graphs:
-        return ""
-    out = ['<div class="sec">Construction</div>']
-    for g in graphs:
-        cls = "child active" if g["key"] == active else "child"
-        out.append('<a class="%s" href="%s.html">%s / %s</a>' % (cls, g["key"], html.escape(pretty(g["folder"])), html.escape(pretty(g["id"]))))
-    return "\n".join(out)
+def sidebar(entries, loc, roots, active, graphs, active_graph, pm):
+    chain = set()
+    cur = active
+    while cur in pm:
+        chain.add(pm[cur])
+        cur = pm[cur]
+    parts = ['<div class="menu">']
+    for root in roots:
+        open_root = root == active or root in chain
+        cls = "root" + (" open" if open_root else "") + (" current" if root == active else "")
+        parts.append('<a class="%s" href="%s.html">%s</a>' % (cls, root, html.escape(title(entries[root], loc))))
+        if open_root:
+            kids = [c for c in (entries[root].get("children") or []) if c in entries]
+            if kids:
+                parts.append('<div class="kids">%s</div>' % kids_html(entries, loc, kids, active))
+    if graphs:
+        parts.append('<div class="sec">Construction</div>')
+        folder = None
+        for g in graphs:
+            if g["folder"] != folder:
+                folder = g["folder"]
+                parts.append('<div class="folder">%s</div>' % html.escape(pretty(folder)))
+            cls = "g" + (" current" if g["key"] == active_graph else "")
+            parts.append('<a class="%s" href="%s.html">%s</a>' % (cls, g["key"], html.escape(pretty(g["id"]))))
+    parts.append("</div>")
+    return "\n".join(parts)
 
 
-CSS = "body{margin:0;background:#101216;color:#c9d1d9;font-family:Segoe UI,Arial,sans-serif;line-height:1.55}" \
-    ".wrap{display:flex;min-height:100vh}nav{flex:0 0 280px;background:#171a21;border-right:1px solid #2a2f3a;height:100vh;position:sticky;top:0;overflow-y:auto;padding:12px 0}" \
-    ".brand{font-size:18px;font-weight:bold;color:#69c0ff;padding:0 16px 10px}nav a{display:block;color:#c9d1d9;text-decoration:none;padding:5px 16px;font-size:14px}" \
-    "nav a.child{padding-left:30px;font-size:13px}nav a:hover{background:#222836}nav a.active{background:#2f6f8f;color:#fff}" \
-    ".sec{padding:14px 16px 4px;font-size:12px;text-transform:uppercase;color:#8b949e;letter-spacing:.05em}" \
-    "main{flex:1;max-width:900px;padding:24px 40px}.card{background:#1b1f27;border:1px solid #2a2f3a;border-radius:8px;padding:8px 28px 20px}" \
-    "h1,h2,h3,h4{color:#69c0ff}kbd{background:#2a2f3a;border:1px solid #3d4454;border-radius:4px;padding:1px 6px;font-size:12px}" \
-    ".wl{color:#69c0ff}img{max-width:100%}code{background:#2a2f3a;border-radius:4px;padding:1px 5px}" \
-    "table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;vertical-align:top;border-bottom:1px solid #2a2f3a;padding:8px 10px;font-size:14px}th{color:#69c0ff}hr{border:0;border-top:1px solid #2a2f3a;margin:6px 0}"
+CSS = """:root{--bg:#0d0f13;--panel:#151920;--panel2:#1b212b;--line:#2b3442;--txt:#cdd6e0;--dim:#8894a3;--accent:#4fc3f7;--accent2:#7fe3ff}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at 50% 0,#1b2634,#0b0d11 70%);color:var(--txt);font-family:'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:1.6;min-height:100vh}
+.app{display:flex;max-width:1240px;margin:0 auto;min-height:100vh;background:var(--panel);border-left:1px solid var(--line);border-right:1px solid var(--line);box-shadow:0 0 40px rgba(0,0,0,.6)}
+aside{width:270px;flex:0 0 270px;background:linear-gradient(180deg,#141922,#10141b);border-right:1px solid var(--line);position:sticky;top:0;height:100vh;overflow-y:auto;padding:14px 0}
+.logo{padding:4px 16px 14px;font-size:17px;font-weight:700;color:#fff;letter-spacing:.02em;border-bottom:1px solid var(--line);margin-bottom:8px}
+.logo span{display:block;font-size:11px;color:var(--accent);text-transform:uppercase;letter-spacing:.14em}
+.menu a{display:block;text-decoration:none;color:#b8c3cf;padding:7px 16px;font-size:14px;border-left:3px solid transparent}
+.menu a:hover{background:#1d2531;color:#fff}
+.menu a.current{background:#1f2c3b;color:var(--accent2);border-left-color:var(--accent)}
+.menu a.root{font-weight:600;color:#dbe4ee}
+.menu a.root.current{color:var(--accent2);border-left-color:var(--accent)}
+.menu a.root.open:not(.current){border-left-color:#31465c}
+.menu .kid{padding-left:30px;font-size:13px}
+.menu .kids .kids .kid{padding-left:44px}
+.menu .kids .kids .kids .kid{padding-left:58px}
+.menu .sec{margin:16px 16px 4px;padding-top:12px;border-top:1px solid var(--line);font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--accent)}
+.menu .folder{padding:9px 16px 2px;font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.08em}
+.menu a.g{padding:5px 16px 5px 26px;font-size:13px}
+main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{padding:22px 44px 0;font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.14em}
+.doc{padding:6px 44px 56px;max-width:920px}
+h1,h2,h3,h4{color:var(--accent2);font-weight:600;line-height:1.3;margin:1.1em 0 .4em}
+h2{font-size:25px;border-bottom:1px solid var(--line);padding-bottom:8px}
+h3{font-size:19px}h4{font-size:16px;color:#a9d8f0}
+p{margin:.7em 0}
+.lead{color:var(--dim)}
+a.wl{color:var(--accent);text-decoration:none;border-bottom:1px dashed rgba(79,195,247,.55)}
+a.wl:hover{color:#fff;border-bottom-style:solid}
+kbd{display:inline-block;background:#232c39;border:1px solid #3a4658;border-bottom-width:2px;border-radius:4px;padding:0 6px;font-family:Consolas,monospace;font-size:12px;color:#e6eef6}
+code{background:#222a35;border-radius:4px;padding:1px 6px;font-family:Consolas,monospace;font-size:13px;color:#ffd479}
+img{max-width:100%;border-radius:6px}
+table{width:100%;border-collapse:collapse;margin:14px 0;background:var(--panel2);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th{background:#1f2a38;color:var(--accent2);text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.08em}
+th,td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top;font-size:14px}
+hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+@media(max-width:800px){.app{flex-direction:column}aside{position:static;width:100%;height:auto;flex:none;border-right:0;border-bottom:1px solid var(--line)}.doc,.top{padding-left:18px;padding-right:18px}}"""
 
 
 def render(page_title, body, nav):
     return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
             "<title>%s</title><style>%s</style></head>\n"
-            "<body><div class=\"wrap\"><nav><div class=\"brand\">Panta-Rhei Wiki</div>%s</nav>\n"
-            "<main><article class=\"card\">%s</article></main></div></body></html>"
-            % (html.escape(page_title), CSS, nav, body))
+            "<body><div class=\"app\"><aside><div class=\"logo\">Panta-Rhei<span>Guidebook</span></div>%s</aside>\n"
+            "<main><div class=\"top\">%s</div><article class=\"doc\">%s</article></main></div></body></html>"
+            % (html.escape(page_title), CSS, nav, html.escape(page_title), body))
 
 
 def main():
@@ -228,6 +286,7 @@ def main():
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True)
     roots = collect_roots(entries)
+    pm = parent_map(entries)
     images = set()
     for eid, e in entries.items():
         xml_path = (e.get("text") or "").lstrip("/")
@@ -236,10 +295,10 @@ def main():
             body = xml_to_html(f.read_text(encoding="utf-8", errors="ignore"), images)
         else:
             body = "<p>Page text not found: %s</p>" % html.escape(xml_path)
-        nav = sidebar(entries, loc, roots, eid) + graph_nav(graphs, None)
+        nav = sidebar(entries, loc, roots, eid, graphs, None, pm)
         (OUT / (eid + ".html")).write_text(render(title(e, loc), body, nav), encoding="utf-8")
     for g in graphs:
-        nav = sidebar(entries, loc, roots, None) + graph_nav(graphs, g["key"])
+        nav = sidebar(entries, loc, roots, None, graphs, g["key"], pm)
         nav_title = "%s / %s" % (pretty(g["folder"]), pretty(g["id"]))
         (OUT / (g["key"] + ".html")).write_text(render(nav_title, graph_to_html(g), nav), encoding="utf-8")
     first = roots[0] if roots else next(iter(entries))
