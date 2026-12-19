@@ -228,7 +228,7 @@ EXTRA_JS = """<script>/* wiki-fix-nav */
     ov.className='kid self'+(a.classList.contains('current')?' current':'');
     ov.href=href;
     ov.textContent='Overview';
-    d.insertBefore(ov, d.firstChild);
+    d.insertBefore(ov, sum.nextSibling);
     a.addEventListener('click',function(e){
       e.preventDefault();
       e.stopImmediatePropagation();
