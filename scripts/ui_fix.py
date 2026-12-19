@@ -5,6 +5,7 @@
 game guidebook XML, like the in-game guidebook does.
 2. Make sidebar folder rows expand/collapse on click instead of navigating
 away and closing the panel. Add an Overview link for the folder page.
+3. Keep the NewPlayer root at the top of the sidebar tree.
 
 Usage: python scripts/ui_fix.py <game-repo-dir> <site-dir>
 """
@@ -271,6 +272,16 @@ EXTRA_JS = """<script>/* wiki-fix-nav */
       d.open=!d.open;
     },true);
   });
+  var menu=document.querySelector('aside .menu');
+  if(menu){
+    var top=menu.querySelectorAll(':scope>a.kid,:scope>details.fld');
+    var nw=null;
+    top.forEach(function(el){
+      if(!nw && el.querySelector('a[href="NewPlayer.html"]')) nw=el;
+    });
+    var sec=menu.querySelector(':scope>.sec');
+    if(nw && sec && sec.nextElementSibling!==nw) menu.insertBefore(nw, sec.nextElementSibling);
+  }
 })();
 </script>"""
 
