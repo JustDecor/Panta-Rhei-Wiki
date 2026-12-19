@@ -75,7 +75,9 @@ def resolved(rid, stack):
     if isinstance(parents, list):
         for p in reversed(parents):
             if isinstance(p, str):
-                d.update(resolved(p, stack))
+                pd = dict(resolved(p, stack))
+                pd.pop("abstract", None)
+                d.update(pd)
     d.update(raw)
     REAGENTS[rid] = d
     return d
