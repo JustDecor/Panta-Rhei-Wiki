@@ -62,11 +62,12 @@ def loc_text(loc, key):
 
 def reagent_name(rid, loc):
     r = REAGENTS.get(rid)
+    n = ""
     if r:
         n = loc_text(loc, r.get("name"))
-        if n:
-            return n
-    return B.pretty(str(rid)).replace("-", " ")
+    if not n:
+        n = B.pretty(str(rid)).replace("-", " ")
+    return n[:1].upper() + n[1:]
 
 
 def fmt_num(v):
@@ -189,7 +190,7 @@ def reagent_group_html(group, loc):
     want = str(group).strip().lower()
     ids = []
     for rid, r in REAGENTS.items():
-        g = str(r.get("group") or "").strip().lower()
+        g = str(r.get("group") or "Unknown").strip().lower()
         if g == want or (want in ("other", "unknown") and g in ("other", "unknown")):
             ids.append(rid)
     if not ids:
