@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build as B
 
 
+RAW_REAGENTS = {}
 REAGENTS = {}
 REACTIONS = []
 GASES = []
@@ -43,13 +44,41 @@ def load_chemistry():
             t = d.get("type")
             try:
                 if t == "reagent" and isinstance(d.get("id"), str):
-                    REAGENTS[d["id"]] = d
+                    rid = d["id"]
+                    if rid in RAW_REAGENTS:
+                        merged = dict(RAW_REAGENTS[rid])
+                        merged.update(d)
+                        RAW_REAGENTS[rid] = merged
+                    else:
+                        RAW_REAGENTS[rid] = d
                 elif t == "reaction" and isinstance(d.get("reactants"), dict):
                     REACTIONS.append(d)
                 elif t == "gas" and isinstance(d.get("id"), str) and d.get("reagent"):
                     GASES.append(d)
             except Exception:
                 continue
+    for rid in list(RAW_REAGENTS):
+        resolved(rid, set())
+
+
+def resolved(rid, stack):
+    if rid in REAGENTS:
+        return REAGENTS[rid]
+    raw = RAW_REAGENTS.get(rid)
+    if not raw or rid in stack:
+        return {}
+    stack = stack | {rid}
+    d = {}
+    parents = raw.get("parent")
+    if isinstance(parents, str):
+        parents = [parents]
+    if isinstance(parents, list):
+        for p in reversed(parents):
+            if isinstance(p, str):
+                d.update(resolved(p, stack))
+    d.update(raw)
+    REAGENTS[rid] = d
+    return d
 
 
 def loc_text(loc, key):
@@ -146,7 +175,7 @@ def reagent_color(r):
 
 def reagent_card(rid, loc):
     r = REAGENTS.get(rid)
-    if r is None:
+    if r is None or r.get("abstract"):
         return ""
     name = reagent_name(rid, loc)
     color = reagent_color(r)
@@ -190,6 +219,8 @@ def reagent_group_html(group, loc):
     want = str(group).strip().lower()
     ids = []
     for rid, r in REAGENTS.items():
+        if r.get("abstract"):
+            continue
         g = str(r.get("group") or "Unknown").strip().lower()
         if g == want or (want in ("other", "unknown") and g in ("other", "unknown")):
             ids.append(rid)
@@ -229,6 +260,8 @@ EXTRA_JS = """<script>/* wiki-fix-nav */
     ov.className='kid self'+(a.classList.contains('current')?' current':'');
     ov.href=href;
     ov.textContent='Overview';
+    var pad=parseInt(window.getComputedStyle(sum).paddingLeft,10)||14;
+    ov.style.paddingLeft=(pad+16)+'px';
     d.insertBefore(ov, sum.nextSibling);
     a.addEventListener('click',function(e){
       e.preventDefault();
