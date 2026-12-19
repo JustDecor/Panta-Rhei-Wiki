@@ -45,6 +45,7 @@ jobs:
       - run: python scripts/build.py _game site
       - run: python scripts/nav_tree.py _game site
       - run: python scripts/add_search.py site
+      - run: python scripts/ui_fix.py _game site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
