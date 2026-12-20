@@ -522,7 +522,7 @@ def main():
             i = s.find(marker)
             if i >= 0:
                 s = s[:i] + marker + FILTER_HTML + s[i + len(marker):]
-        if "wiki-foot" not in s:
+        if '<footer class="wiki-foot"' not in s:
             end = s.find("</article>")
             if end >= 0:
                 s = s[:end] + foot + s[end:]
