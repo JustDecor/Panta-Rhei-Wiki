@@ -319,7 +319,7 @@ EXTRA_JS = """<script>/* wiki-fix-nav */
   var art=document.querySelector('article.doc');
   if(!art) return;
   function tokens(q){return q.toLowerCase().split(/\s+/).filter(function(t){return t.length>0;});}
-  function esc(s){return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
+  function esc(s){return s.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&');}
   function clearMarks(root){
     var ms=root.querySelectorAll('mark.hl');
     for(var i=0;i<ms.length;i++){
