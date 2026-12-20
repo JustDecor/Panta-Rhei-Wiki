@@ -16,6 +16,7 @@ Usage: python scripts/ui_fix.py <game-repo-dir> <site-dir>
 """
 import datetime
 import html
+import json
 import re
 import shutil
 import subprocess
@@ -645,6 +646,31 @@ def load_entries():
     return entries
 
 
+
+def build_search_index():
+    pages = {}
+    for f in sorted(OUT.glob("*.html")):
+        if f.stem == "index":
+            continue
+        s = f.read_text(encoding="utf-8", errors="ignore")
+        start = s.find('<article class="doc">')
+        end = s.find('</article>', start)
+        if start < 0 or end < 0:
+            continue
+        body = s[start:end]
+        body = re.sub(r'<(script|style)\b[^>]*>.*?</\1>', ' ', body, flags=re.I | re.S)
+        body = re.sub(r'<[^>]+>', ' ', body)
+        body = html.unescape(body)
+        body = re.sub(r'\s+', ' ', body).strip()
+        mt = re.search(r'<title>(.*?)</title>', s, flags=re.I | re.S)
+        title = html.unescape(re.sub(r'<[^>]+>', ' ', mt.group(1))) if mt else f.stem
+        title = re.sub(r'\s+', ' ', title).strip()
+        pages[f.name] = (title + " " + body).strip().lower()
+    js = "window.WIKI_INDEX=" + json.dumps(pages, ensure_ascii=False, separators=(",", ":")) + ";"
+    (OUT / "search-index.js").write_text(js, encoding="utf-8")
+    print("Search index: %d pages" % len(pages))
+
+
 def main():
     loc = B.load_locale()
     load_chemistry()
@@ -726,6 +752,7 @@ def main():
         f.write_text(s, encoding="utf-8")
         n += 1
     print("UI scripts added to %d pages" % n)
+    build_search_index()
 
 
 if __name__ == "__main__":
