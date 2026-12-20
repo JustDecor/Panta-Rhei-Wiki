@@ -415,7 +415,7 @@ EXTRA_JS = """<script>/* wiki-fix-nav */
         var t=(el.textContent||'').toLowerCase();
         var ok=toks.every(function(k){ return t.indexOf(k)>=0; });
         el.style.display=ok?'':'none';
-        if(ok){ shown++; if(!first) first=markIn(el,toks); }
+        if(ok){ shown++; var fm=markIn(el,toks); if(fm && !first) first=fm; }
       });
       art.querySelectorAll('.rx-list').forEach(function(l){
         var any=false;
