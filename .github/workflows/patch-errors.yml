@@ -17,8 +17,8 @@ jobs:
           from pathlib import Path
           p = Path('scripts/build.py')
           s = p.read_text()
-          old = '        first = next((i for i, e in entries.items() if not [x for x in entries.values() if i in (x.get("children") or [])]), None) or next(iter(entries))'
-          new = '        first = "NewPlayer" if "NewPlayer" in entries else next((i for i, e in entries.items() if not [x for x in entries.values() if i in (x.get("children") or [])]), None) or next(iter(entries))'
+          old = '    first = next((i for i, e in entries.items() if not [x for x in entries.values() if i in (x.get("children") or [])]), None) or next(iter(entries))'
+          new = '    first = "NewPlayer" if "NewPlayer" in entries else next((i for i, e in entries.items() if not [x for x in entries.values() if i in (x.get("children") or [])]), None) or next(iter(entries))'
           assert s.count(old) == 1
           s = s.replace(old, new)
           old2 = 'yaml.safe_load(p.read_text(encoding="utf-8", errors="ignore")) or []'
