@@ -25,10 +25,20 @@ JS = """<script>
   if(!inp) return;
   var menu=document.querySelector('.menu');
   if(!menu) return;
-  var links=Array.prototype.slice.call(menu.querySelectorAll('a'));
-  var dets=Array.prototype.slice.call(menu.querySelectorAll('details.fld')).reverse();
+  function pageText(href){
+    if(!href) return '';
+    var k=href.split('#')[0].split('?')[0];
+    var idx=window.WIKI_INDEX;
+    return (idx && idx[k]) ? idx[k] : '';
+  }
+  function matches(a, toks){
+    var txt=(a.textContent+' '+pageText(a.getAttribute('href'))).toLowerCase();
+    return toks.every(function(t){ return txt.indexOf(t)>=0; });
+  }
   function run(){
     var q=inp.value.trim().toLowerCase();
+    var links=Array.prototype.slice.call(menu.querySelectorAll('a'));
+    var dets=Array.prototype.slice.call(menu.querySelectorAll('details.fld')).reverse();
     if(!q){
       links.forEach(function(a){a.classList.remove('hide');});
       dets.forEach(function(d){
@@ -37,27 +47,16 @@ JS = """<script>
       });
       return;
     }
+    var toks=q.split(/\s+/).filter(function(t){return t.length>0;});
     links.forEach(function(a){
-      a.classList.toggle('hide', a.textContent.toLowerCase().indexOf(q)<0);
+      a.classList.toggle('hide', !matches(a,toks));
     });
     dets.forEach(function(d){
       var own=d.querySelector(':scope>summary>a');
-      var self=own && own.textContent.toLowerCase().indexOf(q)>=0;
-      if(self){
-        d.querySelectorAll('a').forEach(function(a){a.classList.remove('hide');});
-        d.querySelectorAll('details.fld').forEach(function(x){x.classList.remove('hide');});
-      }
-      var any=false;
-      if(own && !own.classList.contains('hide')) any=true;
-      Array.prototype.forEach.call(d.children, function(c){
-        if(c.tagName==='A' && !c.classList.contains('hide')) any=true;
-        if(c.tagName==='DETAILS' && !c.classList.contains('hide')) any=true;
-      });
+      var any=!!d.querySelector('a:not(.hide)');
+      if(any && own) own.classList.remove('hide');
       d.classList.toggle('hide', !any);
-      if(any){
-        if(own) own.classList.remove('hide');
-        if(!d.open){ d.open=true; d.dataset.so='1'; }
-      }
+      if(any && !d.open){ d.open=true; d.dataset.so='1'; }
     });
   }
   inp.addEventListener('input', run);
@@ -74,7 +73,7 @@ def main():
             continue
         s = s.replace("</head>", CSS + "</head>", 1)
         s = s.replace('<div class="menu">', BOX + '<div class="menu">', 1)
-        s = s.replace("</body>", JS + "</body>", 1)
+        s = s.replace("</body>", '<script src="search-index.js"></script>' + JS + "</body>", 1)
         f.write_text(s, encoding="utf-8")
         n += 1
     print("Search box added to %d pages" % n)
