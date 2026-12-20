@@ -1,0 +1,49 @@
+name: Patch filter
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Patch ui_fix.py
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('scripts/ui_fix.py')
+          s = p.read_text(encoding='utf-8')
+          old = "if(ok){ shown++; if(!first) first=markIn(el,toks); }"
+          new = "if(ok){ shown++; var fm=markIn(el,toks); if(fm && !first) first=fm; }"
+          assert old in s, 'highlight loop not found'
+          s = s.replace(old, new, 1)
+          lines = s.splitlines(keepends=True)
+          found = False
+          good = r'''  function esc(s){return s.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&');}''' + "\n"
+          for i, line in enumerate(lines):
+              if 'function esc(s)' in line:
+                  lines[i] = good
+                  found = True
+          assert found, 'esc line not found'
+          p.write_text(''.join(lines), encoding='utf-8')
+          PY
+          grep -n 'function esc' scripts/ui_fix.py
+          grep -n 'var fm=markIn' scripts/ui_fix.py
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add scripts/ui_fix.py
+          git commit -m "Fix filter highlight for all matching cards"
+          git push
+      - name: Remove temporary workflow
+        run: |
+          git rm .github/workflows/patch-filter.yml
+          git commit -m "Remove temporary patch workflow"
+          git push
