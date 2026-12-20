@@ -587,6 +587,20 @@ EXTRA_JS = """<script>/* wiki-fix-nav */
       if(!el.closest('.rx-card')) items.push(el);
     });
     if(!items.length){ pg.parentNode.style.display='none'; return; }
+    var filterHeads=function(active){
+      var hs=[].slice.call(art.querySelectorAll('h2,h3')).filter(function(h){ return !h.closest('.toc') && !h.closest('.rx-card'); });
+      if(!active){ hs.forEach(function(h){ h.style.display=''; }); return; }
+      hs.forEach(function(h,i){
+        var next=hs[i+1]||null, has=false;
+        items.forEach(function(el){
+          if(el.style.display==='none') return;
+          if(!(h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+          if(next && (next.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING)) return;
+          has=true;
+        });
+        h.style.display=has?'':'none';
+      });
+    };
     var count=document.getElementById('pgcount');
     var apply=function(scroll){
       var q=pg.value.trim().toLowerCase();
@@ -596,6 +610,7 @@ EXTRA_JS = """<script>/* wiki-fix-nav */
         items.forEach(function(el){ el.style.display=''; });
         art.querySelectorAll('.rx-list').forEach(function(l){ l.style.display=''; });
         art.querySelectorAll('table').forEach(function(t){ t.style.display=''; });
+        filterHeads(false);
         if(count) count.textContent='';
         return;
       }
@@ -617,6 +632,7 @@ EXTRA_JS = """<script>/* wiki-fix-nav */
         [].forEach.call(rows,function(r){ if(r.style.display!=='none') any=true; });
         tb.style.display=any?'':'none';
       });
+      filterHeads(true);
       if(count) count.textContent=shown+(shown===1?' match':' matches');
       if(scroll && first) reveal(first);
     };
@@ -658,7 +674,8 @@ def build_search_index():
         if start < 0 or end < 0:
             continue
         body = s[start:end]
-        body = re.sub(r'<(script|style)\b[^>]*>.*?</\1>', ' ', body, flags=re.I | re.S)
+        body = re.sub(r'<(script|style|nav|footer)\b[^>]*>.*?</\1>', ' ', body, flags=re.I | re.S)
+        body = re.sub(r'<div class="pgfilter">.*?</div>', ' ', body, flags=re.I | re.S)
         body = re.sub(r'<[^>]+>', ' ', body)
         body = html.unescape(body)
         body = re.sub(r'\s+', ' ', body).strip()
