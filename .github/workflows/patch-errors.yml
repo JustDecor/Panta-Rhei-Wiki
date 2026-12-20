@@ -1,0 +1,40 @@
+name: Patch wiki errors
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply fixes
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('scripts/build.py')
+          s = p.read_text()
+          old = '        first = next((i for i, e in entries.items() if not [x for x in entries.values() if i in (x.get("children") or [])]), None) or next(iter(entries))'
+          new = '        first = "NewPlayer" if "NewPlayer" in entries else next((i for i, e in entries.items() if not [x for x in entries.values() if i in (x.get("children") or [])]), None) or next(iter(entries))'
+          assert s.count(old) == 1
+          s = s.replace(old, new)
+          old2 = 'yaml.safe_load(p.read_text(encoding="utf-8", errors="ignore")) or []'
+          new2 = 'yaml.load(p.read_text(encoding="utf-8", errors="ignore"), Loader=GraphLoader) or []'
+          assert s.count(old2) == 2
+          s = s.replace(old2, new2)
+          p.write_text(s)
+          p = Path('scripts/nav_tree.py')
+          s = p.read_text()
+          assert s.count(old2) == 1
+          s = s.replace(old2, 'yaml.load(p.read_text(encoding="utf-8", errors="ignore"), Loader=B.GraphLoader) or []')
+          p.write_text(s)
+          PY
+          git config user.name 'github-actions'
+          git config user.email 'github-actions@users.noreply.github.com'
+          git add scripts/build.py scripts/nav_tree.py
+          git rm .github/workflows/patch-errors.yml
+          git commit -m 'Fix home page redirect and YAML tag handling'
+          git push
