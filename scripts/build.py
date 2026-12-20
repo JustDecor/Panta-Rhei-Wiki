@@ -47,7 +47,7 @@ def load_entries():
     entries = {}
     for p in sorted((RES / "Prototypes/Guidebook").rglob("*.yml")):
         try:
-            docs = yaml.safe_load(p.read_text(encoding="utf-8", errors="ignore")) or []
+            docs = yaml.load(p.read_text(encoding="utf-8", errors="ignore"), Loader=GraphLoader) or []
         except Exception:
             continue
         if not isinstance(docs, list):
@@ -70,7 +70,7 @@ def load_prototypes():
         return protos
     for p in root.rglob("*.yml"):
         try:
-            docs = yaml.safe_load(p.read_text(encoding="utf-8", errors="ignore")) or []
+            docs = yaml.load(p.read_text(encoding="utf-8", errors="ignore"), Loader=GraphLoader) or []
         except Exception:
             continue
         if not isinstance(docs, list):
@@ -470,7 +470,7 @@ def main():
             print("Failed graph %s: %s" % (g["key"], traceback.format_exc().splitlines()[-1]))
             gbody = "<p>Graph could not be rendered.</p>"
         (OUT / (g["key"] + ".html")).write_text(render(nav_title, gbody, nav), encoding="utf-8")
-    first = next((i for i, e in entries.items() if not [x for x in entries.values() if i in (x.get("children") or [])]), None) or next(iter(entries))
+    first = "NewPlayer" if "NewPlayer" in entries else next((i for i, e in entries.items() if not [x for x in entries.values() if i in (x.get("children") or [])]), None) or next(iter(entries))
     (OUT / "index.html").write_text(
         '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=%s.html"><a href="%s.html">Open wiki</a>' % (first, first),
         encoding="utf-8")

@@ -184,7 +184,7 @@ def load_entries():
         return entries
     for p in sorted(PROTO.rglob("*.yml")):
         try:
-            docs = yaml.safe_load(p.read_text(encoding="utf-8", errors="ignore")) or []
+            docs = yaml.load(p.read_text(encoding="utf-8", errors="ignore"), Loader=B.GraphLoader) or []
         except Exception:
             continue
         if not isinstance(docs, list):
