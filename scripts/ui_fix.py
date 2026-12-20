@@ -6,11 +6,18 @@ game guidebook XML, like the in-game guidebook does.
 2. Make sidebar folder rows expand/collapse on click instead of navigating
 away and closing the panel. Add an Overview link for the folder page.
 3. Keep the NewPlayer root at the top of the sidebar tree.
+4. Add a footer with the wiki build date and the game commit date and number.
+5. Add a contents list to long pages (3 or more headings).
+6. Highlight the sidebar search word on the opened page.
+7. Add an in-page filter box to pages marked filterEnabled in the game,
+and highlight matches there. The game uses the same flag for its search.
 
 Usage: python scripts/ui_fix.py <game-repo-dir> <site-dir>
 """
+import datetime
 import html
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -233,6 +240,18 @@ def reagent_group_html(group, loc):
     return '<div class="rx-list">%s</div>' % "".join(reagent_card(x, loc) for x in ids)
 
 
+def game_commit():
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(GAME), "log", "-1", "--format=%h%n%cs"],
+            stderr=subprocess.DEVNULL, text=True).strip().splitlines()
+        sha = out[0].strip() if out else ""
+        date = out[1].strip() if len(out) > 1 else ""
+        return sha, date
+    except Exception:
+        return "", ""
+
+
 EXTRA_CSS = """<style>/* wiki-fixes */
 .menu a.self{font-style:italic}
 .rx-list{display:flex;flex-direction:column;gap:10px;margin:14px 0}
@@ -248,6 +267,19 @@ EXTRA_CSS = """<style>/* wiki-fixes */
 .rx-r b{color:#fff}
 .rx-desc{margin:8px 0 0;font-size:13px}
 .rx-phys{font-style:italic;color:#b8bac6;font-size:13px;margin:4px 0 0}
+.pgfilter{display:flex;align-items:center;gap:8px;margin:0 0 12px}
+.pgfilter input{flex:1 1 auto;min-width:0;padding:6px 9px;border:1px solid var(--line);border-radius:2px;background:var(--row-even);color:#fff;font-family:'Noto Sans',sans-serif;font-size:13px;outline:none}
+.pgfilter input:focus{border-color:var(--accent)}
+.pgfilter input::placeholder{color:#808080}
+#pgcount{font-size:12px;color:var(--dim);white-space:nowrap}
+mark.hl{background:#e8c35a;color:#111;border-radius:1px;padding:0 1px}
+.toc{border:1px solid var(--line);background:var(--row-odd);border-radius:2px;padding:8px 12px;margin:8px 0 14px;font-size:13px}
+.toc-t{font-weight:700;color:var(--accent);margin-bottom:4px;font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+.toc a{display:block;color:#8fc7ff;text-decoration:none;padding:2px 0}
+.toc a.toc-h3{padding-left:14px;font-size:12px;color:#a9c9e8}
+.toc a:hover{color:#fff;text-decoration:underline}
+.wiki-foot{margin-top:28px;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}
+.wiki-foot code{font-size:12px;padding:0 4px}
 @media(max-width:800px){.rx-row{font-size:12px;gap:4px}.rx-mid{min-width:44px;font-size:11px}}
 </style>"""
 
@@ -283,7 +315,131 @@ EXTRA_JS = """<script>/* wiki-fix-nav */
     if(nw && sec && sec.nextElementSibling!==nw) menu.insertBefore(nw, sec.nextElementSibling);
   }
 })();
+(function(){
+  var art=document.querySelector('article.doc');
+  if(!art) return;
+  function tokens(q){return q.toLowerCase().split(/\s+/).filter(function(t){return t.length>0;});}
+  function esc(s){return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
+  function clearMarks(root){
+    var ms=root.querySelectorAll('mark.hl');
+    for(var i=0;i<ms.length;i++){
+      var m=ms[i], p=m.parentNode;
+      p.replaceChild(document.createTextNode(m.textContent),m);
+      p.normalize();
+    }
+  }
+  function markIn(el, toks){
+    if(!toks.length) return null;
+    var rx=new RegExp(toks.map(esc).join('|'),'gi');
+    var walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT,{acceptNode:function(n){
+      if(!n.nodeValue || !n.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+      var p=n.parentNode; if(!p) return NodeFilter.FILTER_REJECT;
+      if(p.closest && p.closest('script,style,.toc,.pgfilter,.wiki-foot,mark')) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }});
+    var nodes=[]; while(walker.nextNode()) nodes.push(walker.currentNode);
+    var first=null;
+    nodes.forEach(function(n){
+      var text=n.nodeValue; rx.lastIndex=0;
+      if(!rx.test(text)) return;
+      rx.lastIndex=0;
+      var frag=document.createDocumentFragment(), last=0, m;
+      while((m=rx.exec(text))){
+        if(m.index>last) frag.appendChild(document.createTextNode(text.slice(last,m.index)));
+        var mk=document.createElement('mark'); mk.className='hl'; mk.textContent=m[0];
+        frag.appendChild(mk); if(!first) first=mk;
+        last=m.index+m[0].length;
+      }
+      if(last<text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+      n.parentNode.replaceChild(frag,n);
+    });
+    return first;
+  }
+  function reveal(el){
+    if(!el) return;
+    try{ el.scrollIntoView({block:'center'}); }catch(e){ el.scrollIntoView(); }
+  }
+  var hs=[].slice.call(art.querySelectorAll('h2,h3')).filter(function(h){
+    return !h.closest('.rx-card') && !h.closest('.toc');
+  });
+  if(hs.length>=3){
+    var toc=document.createElement('nav'); toc.className='toc'; toc.setAttribute('aria-label','Contents');
+    var tt=document.createElement('div'); tt.className='toc-t'; tt.textContent='Contents'; toc.appendChild(tt);
+    hs.forEach(function(h,i){
+      if(!h.id) h.id='sec-'+i;
+      var a=document.createElement('a'); a.href='#'+h.id; a.textContent=h.textContent;
+      if(h.tagName==='H3') a.className='toc-h3';
+      toc.appendChild(a);
+    });
+    var pf=art.querySelector('.pgfilter');
+    if(pf && pf.parentNode===art && pf.nextSibling) art.insertBefore(toc, pf.nextSibling);
+    else art.insertBefore(toc, art.firstChild);
+  }
+  var inp=document.getElementById('navsearch');
+  if(inp){
+    var saved=''; try{saved=sessionStorage.getItem('wikiq')||'';}catch(e){}
+    if(saved && !inp.value){ inp.value=saved; inp.dispatchEvent(new Event('input')); }
+    inp.addEventListener('input',function(){
+      try{ if(inp.value.trim()) sessionStorage.setItem('wikiq',inp.value.trim()); else sessionStorage.removeItem('wikiq'); }catch(e){}
+    });
+    if(inp.value.trim()){
+      clearMarks(art);
+      var first=markIn(art, tokens(inp.value.trim()));
+      if(first) reveal(first);
+    }
+  }
+  var pg=document.getElementById('pgq');
+  if(pg){
+    var items=[];
+    art.querySelectorAll('.rx-card, tbody tr').forEach(function(el){
+      if(!el.closest('.toc')) items.push(el);
+    });
+    art.querySelectorAll(':scope>p, :scope>ul>li, :scope>ol>li, :scope>blockquote').forEach(function(el){
+      if(!el.closest('.rx-card')) items.push(el);
+    });
+    if(!items.length){ pg.parentNode.style.display='none'; return; }
+    var count=document.getElementById('pgcount');
+    var apply=function(scroll){
+      var q=pg.value.trim().toLowerCase();
+      var toks=tokens(q);
+      clearMarks(art);
+      if(!toks.length){
+        items.forEach(function(el){ el.style.display=''; });
+        art.querySelectorAll('.rx-list').forEach(function(l){ l.style.display=''; });
+        art.querySelectorAll('table').forEach(function(t){ t.style.display=''; });
+        if(count) count.textContent='';
+        return;
+      }
+      var shown=0, first=null;
+      items.forEach(function(el){
+        var t=(el.textContent||'').toLowerCase();
+        var ok=toks.every(function(k){ return t.indexOf(k)>=0; });
+        el.style.display=ok?'':'none';
+        if(ok){ shown++; if(!first) first=markIn(el,toks); }
+      });
+      art.querySelectorAll('.rx-list').forEach(function(l){
+        var any=false;
+        [].forEach.call(l.children,function(c){ if(c.style.display!=='none') any=true; });
+        l.style.display=any?'':'none';
+      });
+      art.querySelectorAll('table').forEach(function(tb){
+        var rows=tb.querySelectorAll('tbody tr'); if(!rows.length) return;
+        var any=false;
+        [].forEach.call(rows,function(r){ if(r.style.display!=='none') any=true; });
+        tb.style.display=any?'':'none';
+      });
+      if(count) count.textContent=shown+(shown===1?' match':' matches');
+      if(scroll && first) reveal(first);
+    };
+    pg.addEventListener('input',function(){ apply(false); });
+    pg.addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); apply(true); } });
+  }
+})();
 </script>"""
+
+FILTER_HTML = ('<div class="pgfilter"><input id="pgq" type="search" '
+               'placeholder="Search this page..." aria-label="Search this page" autocomplete="off">'
+               '<span id="pgcount"></span></div>')
 
 
 def load_entries():
@@ -306,7 +462,17 @@ def main():
     load_chemistry()
     entries = load_entries()
     protos = B.load_prototypes()
-    print("Reagents: %d, reactions: %d" % (len(REAGENTS), len(REACTIONS)))
+    filter_ids = {eid for eid, e in entries.items() if e.get("filterEnabled")}
+    sha, gdate = game_commit()
+    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    bits = ["Wiki updated: %s" % today]
+    if sha and gdate:
+        bits.append("Game updated: %s (commit <code>%s</code>)" % (html.escape(gdate), html.escape(sha)))
+    elif sha:
+        bits.append("Game commit: <code>%s</code>" % html.escape(sha))
+    foot = '<footer class="wiki-foot">%s</footer>' % " &middot; ".join(bits)
+    print("Reagents: %d, reactions: %d, filter pages: %d, game commit: %s" % (
+        len(REAGENTS), len(REACTIONS), len(filter_ids), sha or "unknown"))
     patched = 0
     for eid, e in entries.items():
         t = (e.get("text") or "").lstrip("/")
@@ -351,6 +517,15 @@ def main():
             s = s.replace("</head>", EXTRA_CSS + "</head>", 1)
         if "/* wiki-fix-nav */" not in s:
             s = s.replace("</body>", EXTRA_JS + "</body>", 1)
+        if f.stem in filter_ids and 'id="pgq"' not in s:
+            marker = '<article class="doc">'
+            i = s.find(marker)
+            if i >= 0:
+                s = s[:i] + marker + FILTER_HTML + s[i + len(marker):]
+        if "wiki-foot" not in s:
+            end = s.find("</article>")
+            if end >= 0:
+                s = s[:end] + foot + s[end:]
         f.write_text(s, encoding="utf-8")
         n += 1
     print("UI scripts added to %d pages" % n)
