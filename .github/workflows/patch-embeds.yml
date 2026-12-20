@@ -1,0 +1,22 @@
+name: Patch embeds
+
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch ui_fix.py
+        run: python3 .github/patch_embeds.py
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add scripts/ui_fix.py
+          git rm .github/patch_embeds.py .github/workflows/patch-embeds.yml
+          git commit -m "Render microwave, technology and lawset guidebook embeds"
+          git push
