@@ -63,11 +63,14 @@ def pretty(name):
 
 
 def load_prototypes():
-    """Collect entity and stack names and sprites from prototype YAML files."""
-    protos = {}
+    """Collect entity and stack names and sprites from prototype YAML files.
+
+    Parent prototypes are resolved so inherited names and sprites are kept.
+    """
+    raw = {}
     root = RES / "Prototypes"
     if not root.exists():
-        return protos
+        return {}
     for p in root.rglob("*.yml"):
         try:
             docs = yaml.load(p.read_text(encoding="utf-8", errors="ignore"), Loader=GraphLoader) or []
@@ -82,25 +85,72 @@ def load_prototypes():
                 t = str(d.get("type", ""))
                 if not t.startswith("entity") and t != "stack":
                     continue
-                info = protos.setdefault(d["id"], {"name": None, "sprite": None, "state": None})
+                pid = d["id"]
+                info = raw.setdefault(pid, {"name": None, "sprite": None, "state": None, "parent": None, "abstract": None})
                 if isinstance(d.get("name"), str):
                     info["name"] = d["name"]
+                if "abstract" in d:
+                    info["abstract"] = d.get("abstract")
+                parents = d.get("parent")
+                if isinstance(parents, str):
+                    parents = [parents]
+                if isinstance(parents, list):
+                    info["parent"] = [x for x in parents if isinstance(x, str)]
                 comps = d.get("components")
-                if not isinstance(comps, list):
-                    continue
-                for comp in comps:
-                    if isinstance(comp, dict) and comp.get("type") == "Sprite":
-                        sp, st = comp.get("sprite"), comp.get("state")
-                        layers = comp.get("layers")
-                        if not sp and isinstance(layers, list) and layers and isinstance(layers[0], dict):
-                            sp, st = layers[0].get("sprite"), layers[0].get("state")
-                        if isinstance(sp, str) and sp:
-                            info["sprite"] = sp
-                            info["state"] = str(st) if st else None
+                if isinstance(comps, list):
+                    for comp in comps:
+                        if isinstance(comp, dict) and comp.get("type") == "Sprite":
+                            sp, st = comp.get("sprite"), comp.get("state")
+                            layers = comp.get("layers")
+                            if not sp and isinstance(layers, list) and layers and isinstance(layers[0], dict):
+                                sp, st = layers[0].get("sprite"), layers[0].get("state")
+                            if isinstance(sp, str) and sp:
+                                info["sprite"] = sp
+                                info["state"] = str(st) if st else None
             except Exception:
                 continue
-    return protos
 
+    cache = {}
+    resolving = set()
+
+    def resolve(pid):
+        if pid in cache:
+            return cache[pid]
+        r = raw.get(pid)
+        if not r:
+            cache[pid] = {"name": None, "sprite": None, "state": None, "abstract": None}
+            return cache[pid]
+        if pid in resolving:
+            out = {"name": r.get("name"), "sprite": r.get("sprite"), "state": r.get("state"), "abstract": r.get("abstract")}
+            cache[pid] = out
+            return out
+        resolving.add(pid)
+        name = r.get("name")
+        sprite = r.get("sprite")
+        state = r.get("state")
+        abstract = r.get("abstract")
+        for parent in (r.get("parent") or []):
+            if not isinstance(parent, str):
+                continue
+            pinfo = resolve(parent)
+            if name is None and pinfo.get("name") is not None:
+                name = pinfo.get("name")
+            if sprite is None and pinfo.get("sprite") is not None:
+                sprite = pinfo.get("sprite")
+                if state is None:
+                    state = pinfo.get("state")
+            if abstract is None and pinfo.get("abstract") is not None:
+                abstract = pinfo.get("abstract")
+        resolving.discard(pid)
+        out = {"name": name, "sprite": sprite, "state": state, "abstract": abstract}
+        cache[pid] = out
+        return out
+
+    protos = {}
+    for pid in raw:
+        info = resolve(pid)
+        protos[pid] = {"name": info.get("name"), "sprite": info.get("sprite"), "state": info.get("state")}
+    return protos
 
 def proto_name(pid, protos, loc):
     try:
@@ -109,14 +159,18 @@ def proto_name(pid, protos, loc):
             n = protos[pid].get("name")
         if isinstance(n, str) and n:
             name = loc.get(n, n)
-            if "{" in name or "->" in name or "\n" in name:
-                key = n[6:] if n.startswith("stack-") else n
-                return pretty(key).replace("-", " ")
-            return name
+            if isinstance(name, str) and name:
+                if "{" in name or "->" in name or "\n" in name:
+                    key = n[6:] if n.startswith("stack-") else n
+                    return pretty(key).replace("-", " ")
+                if name == n and "-" in n:
+                    prefix = n.split("-", 1)[0]
+                    if prefix.isalpha() and prefix.islower() and not " " in n:
+                        return pretty(pid).replace("-", " ")
+                return name
         return pretty(pid).replace("-", " ")
     except Exception:
         return pretty(pid)
-
 
 def proto_icon(pid, protos, images):
     try:
@@ -177,7 +231,16 @@ def title(entry, loc):
 
 def copy_img(src, images):
     c = src.split("#", 1)[0].lstrip("/")
-    for cand in (c, c + ".png", c + ".rsi"):
+    cands = [c, c + ".png"]
+    for base in (c, c + ".rsi"):
+        folder = RES / "Textures" / base
+        if folder.is_dir():
+            if (folder / "icon.png").is_file():
+                cands.insert(0, base + "/icon.png")
+            pngs = sorted(folder.glob("*.png"))
+            if pngs:
+                cands.insert(0, base + "/" + pngs[0].name)
+    for cand in cands:
         f = RES / "Textures" / cand
         if f.is_file():
             rel = "assets/textures/" + cand
@@ -187,20 +250,31 @@ def copy_img(src, images):
             return rel
     return None
 
-
-def enc(pid, protos, loc, images):
+def enc(pid, protos, loc, images, caption=""):
     icon = proto_icon(pid, protos, images)
-    name = html.escape(proto_name(pid, protos, loc))
+    if caption:
+        name = loc.get(caption, caption) if isinstance(caption, str) else caption
+        if not isinstance(name, str) or not name:
+            name = caption
+    else:
+        name = proto_name(pid, protos, loc)
+    name = html.escape(str(name))
     if icon:
         return '<span class="ent"><img class="ic" src="%s" alt="">%s</span>' % (icon, name)
     return '<span class="ent">%s</span>' % name
-
 
 def xml_to_html(raw, images, protos, loc):
     t = "\n".join(l for l in raw.splitlines() if not l.lstrip().startswith("#") or l.lstrip().startswith("# ") or l.lstrip().startswith("## "))
     t = re.sub(r"(?m)^(#{1,6})[ ]+(.+)$", lambda m: "[head=%d]%s[/head]" % (min(len(m.group(1)), 5), m.group(2).strip()), t)
     t = re.sub(r'<icon[ ]+src="([^"]+)"[ ]*/>', r'[icon src="\1"/]', t)
-    t = re.sub(r'<GuideEntityEmbed[ ]+Entity="([^"]+)"[ ]*/>', r'[[ENT|\1]]', t)
+    def _ge(m):
+        a = m.group(1)
+        em = re.search(r'Entity="([^"]+)"', a)
+        cm = re.search(r'Caption="([^"]*)"', a)
+        eid = em.group(1) if em else ""
+        cap = cm.group(1) if cm else ""
+        return "[[ENT|%s|%s]]" % (eid, cap)
+    t = re.sub(r'<GuideEntityEmbed\b([^>]*)/?>', _ge, t)
     t = re.sub(r'</?[A-Za-z][^>]*>', "", t)
 
     def img(m):
@@ -227,6 +301,22 @@ def xml_to_html(raw, images, protos, loc):
     t = re.sub(r'\[keybind="([^"]+)"[ ]*/?\]', lambda m: "<kbd>%s</kbd>" % m.group(1), t)
     t = re.sub(r"\[head=([0-9])\](.*?)\[/head\]", lambda m: "<h%d>%s</h%d>" % (int(m.group(1)) + 1, m.group(2), int(m.group(1)) + 1), t, flags=re.S)
     t = re.sub(r"\[/?(box|grid|table|row|column|cells|item)[^]]*\]", "", t)
+    _lines = t.split("\n")
+    _out = []
+    i = 0
+    while i < len(_lines):
+        if _lines[i].lstrip().startswith("- "):
+            _out.append("")
+            _out.append("<ul>")
+            while i < len(_lines) and _lines[i].lstrip().startswith("- "):
+                _out.append("<li>%s</li>" % _lines[i].lstrip()[2:].strip())
+                i += 1
+            _out.append("</ul>")
+            _out.append("")
+        else:
+            _out.append(_lines[i])
+            i += 1
+    t = "\n".join(_out)
     parts = []
     for p in re.split(r"\n[ \t]*\n", t):
         p = p.strip().replace("\n", "<br>")
@@ -235,7 +325,7 @@ def xml_to_html(raw, images, protos, loc):
     b = "\n".join(parts)
     b = re.sub(r"<p>(<h[2-6]>.*?</h[2-6]>)</p>", lambda m: m.group(1), b)
     b = re.sub(r"\[\[IMG\|([^]]+)\]\]", lambda m: '<img src="%s" alt="">' % m.group(1), b)
-    b = re.sub(r"\[\[ENT\|([^]]+)\]\]", lambda m: enc(m.group(1), protos, loc, images), b)
+    b = re.sub(r"\[\[ENT\|([^|\]]+)(?:\|([^\]]*))?\]\]", lambda m: enc(m.group(1), protos, loc, images, m.group(2) or ""), b)
     b = re.sub(r"\[\[EXT\|([^|]+)\|([^]]*)\]\]", lambda m: '<a class="wl" href="%s" target="_blank" rel="noopener">%s</a>' % (m.group(1), m.group(2)), b)
     b = re.sub(r"\[\[LINK\|([^|]+)\|([^]]*)\]\]", lambda m: '<a class="wl" href="%s.html">%s</a>' % (m.group(1), m.group(2)), b)
     return b
@@ -253,7 +343,7 @@ def graph_to_html(g, protos, loc, images):
         pid = ids.get(node_id)
         if not pid:
             return html.escape(pretty(node_id or "?"))
-        return enc(pid, protos, loc, images)
+        return enc(pid, protos, loc, images, "")
 
     rows = []
     for n in nodes:
