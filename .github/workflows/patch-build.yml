@@ -1,0 +1,26 @@
+name: Patch build
+on: workflow_dispatch
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pyyaml
+      - run: python .github/patch_build.py
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add scripts/build.py
+          git commit -m "Fix prototype inheritance, captions, icons and lists" || exit 0
+          git push
+      - name: Cleanup
+        run: |
+          git rm -f .github/patch_build.py .github/workflows/patch-build.yml
+          git commit -m "Remove patch helper" || exit 0
+          git push
