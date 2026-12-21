@@ -367,7 +367,7 @@ def graph_to_html(g, protos, loc, images):
                     steps.append(" · ".join(bits))
             rows.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (item(n.get("node")), "<br>".join(steps) or "—", item(e.get("to"))))
     table = '<table><tr><th>From</th><th>Steps</th><th>To</th></tr>%s</table>' % "".join(rows)
-    return '<h2>%s</h2><p class="lead">Construction graph <code>%s</code>. Rows show how one item turns into another.</p>%s' % (html.escape(g["id"]), html.escape(g["id"]), table)
+    return '<h2>%s</h2><p class="lead">Construction graph <code>%s</code>. Rows show how one item turns into another.</p>%s' % (html.escape(pretty(g["id"])), html.escape(g["id"]), table)
 
 
 def folder_path(entry):
