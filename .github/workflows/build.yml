@@ -43,26 +43,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install pyyaml
-      - name: Patch build for _JustDecor paths and uk-UA locale
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          p = Path("scripts/build.py")
-          s = p.read_text(encoding="utf-8")
-          s = s.replace(
-              'paths = sorted((RES / "Locale").rglob("*.ftl"), key=lambda p: (0 if "en-US" in p.parts else 1, str(p)))',
-              'paths = sorted((RES / "Locale").rglob("*.ftl"), key=lambda p: (0 if "uk-UA" in p.parts else 1, str(p)))'
-          )
-          old = '''    rel = (entry.get("text") or "").lstrip("/")
-    for pref in ("ServerInfo/Guidebook/", "ServerInfo/", "Guidebook/"):'''
-          new = '''    rel = (entry.get("text") or "").lstrip("/")
-    if rel.startswith("_JustDecor/"):
-        rel = rel[len("_JustDecor/"):]
-    for pref in ("ServerInfo/Guidebook/", "ServerInfo/", "Guidebook/"):'''
-          if old in s:
-              s = s.replace(old, new)
-          p.write_text(s, encoding="utf-8")
-          PY
       - run: python scripts/build.py _game site
       - run: python scripts/nav_tree.py _game site
       - run: python scripts/add_search.py site
@@ -73,4 +53,3 @@ jobs:
           path: site
       - id: deployment
         uses: actions/deploy-pages@v4
-# rebuild flag
