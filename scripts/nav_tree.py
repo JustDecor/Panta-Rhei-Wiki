@@ -104,7 +104,7 @@ STYLE = ("""<style>/* game-ui */
 @font-face{font-family:'Noto Sans';src:url('assets/ui/NotoSans-BoldItalic.ttf') format('truetype');font-weight:700;font-style:italic;font-display:swap}
 @font-face{font-family:'Boxfont Round';src:url('assets/ui/BoxfontRound.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
 :root{
---bg:__SIDE__;--panel:__PANEL__;--panel2:__ROW_EVEN__;--line:#3b3e56;--txt:#ffffff;--dim:#a9abb8;
+--bg:__SIDE__;--panel:__PANEL__;--panel2:__ROW_EVEN__;--line:#3b3e56;--tree-line:#7a7e93;--txt:#ffffff;--dim:#a9abb8;
 --accent:__GOLD__;--accent2:__GOLD__;
 --row-even:__ROW_EVEN__;--row-odd:__ROW_ODD__;--row-sel:__SELECTED__;--row-hover:__HOVERED__;--side:__SIDE__;
 }
@@ -116,19 +116,20 @@ aside{width:280px;flex:0 0 280px;background:__SIDE__;border-right:1px solid var(
 .logo span{display:block;font-family:'Noto Sans',sans-serif;font-size:10px;color:#8b8d9c;text-transform:uppercase;letter-spacing:.14em}
 .menu{padding:2px 0 6px}
 .menu a{display:flex;align-items:center;min-height:26px;text-decoration:none;color:#fff;padding:4px 10px;font-size:14px;line-height:1.3;border-left:0;border-radius:0}
-.menu a:hover{background:var(--row-hover);color:#fff}
-.menu .r-even{background:var(--row-even)}
-.menu .r-odd{background:var(--row-odd)}
-.menu a.current{background:var(--row-sel);color:#fff;border-left:0}
+.menu a:hover{background-color:var(--row-hover);color:#fff}
+.menu .r-even{background-color:var(--row-even)}
+.menu .r-odd{background-color:var(--row-odd)}
+.menu a.current{background-color:var(--row-sel);color:#fff;border-left:0}
 .menu a.kid{font-size:14px;padding-top:4px;padding-bottom:4px}
-.menu a.kid::before{content:none;display:inline-block;flex:0 0 16px;width:16px;height:16px;margin-right:2px;background:url('assets/ui/triangle_right_hollow.svg.png') center/contain no-repeat;filter:brightness(0) invert(1)}
+.menu a.kid::before{content:none}
 .menu details.fld{margin:0}
 .menu details.fld>summary{display:flex;align-items:center;cursor:pointer;list-style:none;padding:4px 10px 4px 14px;min-height:26px;font-size:14px;font-weight:400;color:#fff;border-left:0;user-select:none;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.3;border-radius:0}
 .menu details.fld>summary::-webkit-details-marker{display:none}
-.menu details.fld>summary::before{content:none;display:inline-block;flex:0 0 16px;width:16px;height:16px;margin-right:2px;background:url('assets/ui/triangle_right.png') center/contain no-repeat;filter:brightness(0) invert(1)}
+.menu details.fld>summary::marker{content:""}
+.menu details.fld>summary::before{content:"";display:inline-block;flex:0 0 16px;width:16px;height:16px;margin-right:2px;background:url('assets/ui/triangle_right.png') center/10px 10px no-repeat;filter:brightness(0) invert(1)}
 .menu details.fld[open]>summary::before{background-image:url('assets/ui/inverted_triangle.svg.png')}
-.menu details.fld>summary:hover{background:var(--row-hover)}
-.menu details.fld>summary.current{background:var(--row-sel)}
+.menu details.fld>summary:hover{background-color:var(--row-hover)}
+.menu details.fld>summary.current{background-color:var(--row-sel)}
 .menu details.fld>summary>a{display:inline-flex;align-items:center;padding:0!important;margin:0;color:inherit!important;font-size:inherit!important;font-weight:inherit!important;border-left:0!important;background:none!important;white-space:normal;min-height:0;line-height:inherit;text-decoration:none;flex:1 1 auto}
 .menu details.fld>summary>a:hover{background:none!important;color:#fff!important;text-decoration:none}
 .menu details.fld>summary>a.current{color:inherit!important;background:none!important}
@@ -227,20 +228,48 @@ def entry_title(eid, entries, loc, fallback):
         return fallback
 
 
-def render_node(entries, eid, titles, active, open_path, depth, allowed, seen, row):
+def _tree_bg(depth, is_last, guides):
+    """CSS background layers that draw the tree branch lines for one row."""
+    line = "var(--tree-line,#7a7e93)"
+    imgs, poss, sizes = [], [], []
+    for i in range(max(0, depth - 1)):
+        if i < len(guides) and guides[i]:
+            x = 22 + 16 * i
+            imgs.append("linear-gradient(%s,%s)" % (line, line))
+            poss.append("%dpx 0" % x)
+            sizes.append("1px 100%")
+    if depth > 0:
+        x = 22 + 16 * (depth - 1)
+        imgs.append("linear-gradient(%s,%s)" % (line, line))
+        poss.append("%dpx 0" % x)
+        sizes.append("1px 50%" if is_last else "1px 100%")
+        imgs.append("linear-gradient(%s,%s)" % (line, line))
+        poss.append("%dpx 50%%" % x)
+        sizes.append("8px 1px")
+    if not imgs:
+        return ""
+    return ("background-image:%s;background-position:%s;background-size:%s;background-repeat:%s;"
+            % (",".join(imgs), ",".join(poss), ",".join(sizes), ",".join(["no-repeat"] * len(imgs))))
+
+
+def render_node(entries, eid, titles, active, open_path, depth, allowed, seen, row, guides=None, is_last=False):
+    if guides is None:
+        guides = []
     title = titles.get(eid, html.escape(eid))
     pad = 14 + depth * 16
     cur = " current" if eid == active else ""
     rc = " r-even" if row[0] % 2 == 0 else " r-odd"
     row[0] += 1
+    bg = _tree_bg(depth, is_last, guides)
     kids = [c for c in children_of(entries, eid)
             if c in allowed and c in titles and c not in seen]
     if not kids:
-        return '<a class="kid%s%s" style="padding-left:%dpx" href="%s.html">%s</a>' % (cur, rc, pad, eid, title)
+        return '<a class="kid%s%s" style="padding-left:%dpx;%s" href="%s.html">%s</a>' % (cur, rc, pad, bg, eid, title)
     is_open = eid in open_path
-    out = ['<details class="fld"%s><summary class="%s" style="padding-left:%dpx"><a class="pl%s" href="%s.html">%s</a></summary>' % (" open" if is_open else "", rc.strip(), pad, cur, eid, title)]
-    for c in kids:
-        out.append(render_node(entries, c, titles, active, open_path, depth + 1, allowed, seen | {eid}, row))
+    out = ['<details class="fld"%s><summary class="%s" style="padding-left:%dpx;%s"><a class="pl%s" href="%s.html">%s</a></summary>' % (" open" if is_open else "", rc.strip(), pad, bg, cur, eid, title)]
+    child_guides = guides + ([not is_last] if depth > 0 else [])
+    for idx, c in enumerate(kids):
+        out.append(render_node(entries, c, titles, active, open_path, depth + 1, allowed, seen | {eid}, row, child_guides, idx == len(kids) - 1))
     out.append("</details>")
     return "".join(out)
 
