@@ -34,7 +34,7 @@ GraphLoader.add_multi_constructor("!", _unknown)
 
 def load_locale():
     strings = {}
-    paths = sorted((RES / "Locale").rglob("*.ftl"), key=lambda p: (0 if "en-US" in p.parts else 1, str(p)))
+    paths = sorted((RES / "Locale").rglob("*.ftl"), key=lambda p: (0 if "uk-UA" in p.parts else 1, str(p)))
     for p in paths:
         for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
             if "=" in line and not line.lstrip().startswith("#"):
@@ -197,7 +197,6 @@ def proto_icon(pid, protos, images):
     except Exception:
         return None
 
-
 def load_graphs():
     graphs = []
     root = RES / "Prototypes/Recipes/Construction/Graphs"
@@ -218,7 +217,6 @@ def load_graphs():
                 graphs.append({"key": key, "id": d["id"], "folder": rel.parts[0] if len(rel.parts) > 1 else "other", "doc": d})
     return graphs
 
-
 def title(entry, loc):
     key = entry.get("name") or entry["id"]
     t = loc.get(key)
@@ -227,7 +225,6 @@ def title(entry, loc):
     if entry.get("_raw_title"):
         return entry["_raw_title"]
     return entry["id"]
-
 
 def copy_img(src, images):
     c = src.split("#", 1)[0].lstrip("/")
@@ -330,7 +327,6 @@ def xml_to_html(raw, images, protos, loc):
     b = re.sub(r"\[\[LINK\|([^|]+)\|([^]]*)\]\]", lambda m: '<a class="wl" href="%s.html">%s</a>' % (m.group(1), m.group(2)), b)
     return b
 
-
 def graph_to_html(g, protos, loc, images):
     doc = g["doc"]
     nodes = doc.get("graph") or []
@@ -369,10 +365,11 @@ def graph_to_html(g, protos, loc, images):
     table = '<table><tr><th>From</th><th>Steps</th><th>To</th></tr>%s</table>' % "".join(rows)
     return '<h2>%s</h2><p class="lead">Construction graph <code>%s</code>. Rows show how one item turns into another.</p>%s' % (html.escape(pretty(g["id"])), html.escape(g["id"]), table)
 
-
 def folder_path(entry):
     """Return the folder parts of the entry's XML file, in game folder order."""
     rel = (entry.get("text") or "").lstrip("/")
+    if rel.startswith("_JustDecor/"):
+        rel = rel[len("_JustDecor/"):]
     for pref in ("ServerInfo/Guidebook/", "ServerInfo/", "Guidebook/"):
         if rel.startswith(pref):
             rel = rel[len(pref):]
@@ -380,7 +377,6 @@ def folder_path(entry):
     parts = rel.split("/")[:-1] if rel else []
     parts = [p for p in parts if p]
     return parts or ["Other"]
-
 
 def build_tree(pages, loc):
     tree = {"folders": {}, "files": []}
@@ -390,7 +386,6 @@ def build_tree(pages, loc):
             node = node["folders"].setdefault(fname, {"folders": {}, "files": []})
         node["files"].append({"id": eid, "title": title(e, loc)})
     return tree
-
 
 def tree_html(node, active, active_path, depth=0):
     out = []
@@ -406,7 +401,6 @@ def tree_html(node, active, active_path, depth=0):
         cls = "kid" + (" current" if f["id"] == active else "")
         out.append('<a class="%s" style="padding-left:%dpx" href="%s.html">%s</a>' % (cls, pad + 16, f["id"], html.escape(f["title"])))
     return "".join(out)
-
 
 def sidebar(pages, loc, tree, active, active_path, graphs, active_graph, active_folder):
     parts = ['<div class="menu">']
@@ -445,7 +439,7 @@ aside{width:280px;flex:0 0 280px;background:linear-gradient(180deg,#141922,#1014
 .menu details.fld{margin:0}
 .menu details.fld>summary{cursor:pointer;list-style:none;padding:7px 16px 7px 14px;font-size:13px;font-weight:600;color:#dbe4ee;border-left:3px solid transparent;user-select:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .menu details.fld>summary::-webkit-details-marker{display:none}
-.menu details.fld>summary::before{content:"\25B8";display:inline-block;width:14px;font-size:10px;color:#6f7f92;transition:transform .15s}
+.menu details.fld>summary::before{content:"\\25B8";display:inline-block;width:14px;font-size:10px;color:#6f7f92;transition:transform .15s}
 .menu details.fld[open]>summary::before{transform:rotate(90deg);color:var(--accent)}
 .menu details.fld>summary:hover{background:#1d2531;color:#fff}
 .menu details.fld details.fld>summary{font-weight:500}
@@ -480,13 +474,17 @@ hr{border:0;border-top:1px solid var(--line);margin:6px 0}
 JS = """<script>
 (function(){
   var btn=document.getElementById('menubtn'),bd=document.getElementById('backdrop');
-  try{ if(localStorage.getItem('navclosed')==='1') document.body.classList.add('nav-closed'); }catch(e){}
+  try{
+    if(localStorage.getItem('navclosed')==='1') document.body.classList.add('nav-closed');
+  }catch(e){}
   btn.addEventListener('click',function(){
     if(window.matchMedia('(max-width:800px)').matches){
       document.body.classList.toggle('nav-open');
     } else {
       var closed=document.body.classList.toggle('nav-closed');
-      try{ localStorage.setItem('navclosed',closed?'1':'0'); }catch(e){}
+      try{
+        localStorage.setItem('navclosed',closed?'1':'0');
+      }catch(e){}
     }
   });
   bd.addEventListener('click',function(){ document.body.classList.remove('nav-open'); });
@@ -495,8 +493,6 @@ JS = """<script>
   });
 })();
 </script>"""
-
-
 def render(page_title, body, nav):
     return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
@@ -505,7 +501,8 @@ def render(page_title, body, nav):
             "<div class=\"backdrop\" id=\"backdrop\"></div>\n"
             "<main><header class=\"topbar\"><button class=\"menubtn\" id=\"menubtn\" type=\"button\" aria-label=\"Toggle menu\">&#9776;</button><span class=\"pagetitle\">%s</span></header>"
             "<article class=\"doc\">%s</article></main></div>%s</body></html>"
-            % (html.escape(page_title), CSS, nav, html.escape(page_title), body, JS))
+            % (html.escape(page_title), CSS, nav,
+               html.escape(page_title), body, JS))
 
 
 def main():
@@ -528,6 +525,16 @@ def main():
     root_xml = RES / "ServerInfo"
     if root_xml.exists():
         for f in sorted(root_xml.rglob("*.xml")):
+            rel = f.relative_to(RES).as_posix()
+            if rel in known:
+                continue
+            pid = "file-" + re.sub(r"[^a-z0-9]+", "-", rel.lower()).strip("-")
+            label = pretty(f.stem.replace("-", " ").replace("_", " "))
+            pages[pid] = {"id": pid, "name": None, "_raw_title": label, "text": "/" + rel}
+    # also scan _JustDecor ServerInfo for extra pages
+    jd_xml = RES / "_JustDecor" / "ServerInfo"
+    if jd_xml.exists():
+        for f in sorted(jd_xml.rglob("*.xml")):
             rel = f.relative_to(RES).as_posix()
             if rel in known:
                 continue
