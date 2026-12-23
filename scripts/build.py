@@ -16,10 +16,8 @@ GAME = Path(sys.argv[1] if len(sys.argv) > 1 else "_game")
 OUT = Path(sys.argv[2] if len(sys.argv) > 2 else "site")
 RES = GAME / "Resources"
 
-
 class GraphLoader(yaml.SafeLoader):
     """YAML loader that ignores unknown tags such as !type:SnapToGrid."""
-
 
 def _unknown(loader, suffix, node):
     if isinstance(node, yaml.MappingNode):
@@ -28,9 +26,7 @@ def _unknown(loader, suffix, node):
         return loader.construct_sequence(node, deep=True)
     return loader.construct_scalar(node)
 
-
 GraphLoader.add_multi_constructor("!", _unknown)
-
 
 def load_locale():
     strings = {}
@@ -41,7 +37,6 @@ def load_locale():
                 k, v = line.split("=", 1)
                 strings.setdefault(k.strip(), re.sub(r"\[[^]]*\]", "", v).strip())
     return strings
-
 
 def load_entries():
     entries = {}
@@ -57,10 +52,8 @@ def load_entries():
                 entries[d["id"]] = d
     return entries
 
-
 def pretty(name):
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(name))
-
 
 def load_prototypes():
     """Collect entity and stack names and sprites from prototype YAML files.
@@ -261,8 +254,9 @@ def enc(pid, protos, loc, images, caption=""):
     return '<span class="ent">%s</span>' % name
 
 def xml_to_html(raw, images, protos, loc):
-    t = "\n".join(l for l in raw.splitlines() if not l.lstrip().startswith("#") or l.lstrip().startswith("# ") or l.lstrip().startswith("## "))
-    t = re.sub(r"(?m)^(#{1,6})[ ]+(.+)$", lambda m: "[head=%d]%s[/head]" % (min(len(m.group(1)), 5), m.group(2).strip()), t)
+    raw = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
+    t = "\n".join(l for l in raw.splitlines() if not l.lstrip().startswith("#") or re.match(r"^#{1,6}[ \t]+", l.lstrip()))
+    t = re.sub(r"(?m)^[ \t]*(#{1,6})[ \t]+(.+)$", lambda m: "[head=%d]%s[/head]" % (min(len(m.group(1)), 5), m.group(2).strip()), t)
     t = re.sub(r'<icon[ ]+src="([^"]+)"[ ]*/>', r'[icon src="\1"/]', t)
     def _ge(m):
         a = m.group(1)
@@ -423,7 +417,6 @@ def sidebar(pages, loc, tree, active, active_path, graphs, active_graph, active_
     parts.append("</div>")
     return "\n".join(parts)
 
-
 CSS = """:root{--bg:#0d0f13;--panel:#151920;--panel2:#1b212b;--line:#2b3442;--txt:#cdd6e0;--dim:#8894a3;--accent:#4fc3f7;--accent2:#7fe3ff}
 *{box-sizing:border-box}
 body{margin:0;background:radial-gradient(circle at 50% 0,#1b2634,#0b0d11 70%);color:var(--txt);font-family:'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:1.6;min-height:100vh}
@@ -504,7 +497,6 @@ def render(page_title, body, nav):
             % (html.escape(page_title), CSS, nav,
                html.escape(page_title), body, JS))
 
-
 def main():
     loc = load_locale()
     entries = load_entries()
@@ -572,7 +564,6 @@ def main():
         '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=%s.html"><a href="%s.html">Open wiki</a>' % (first, first),
         encoding="utf-8")
     print("Built %d pages, %d graphs, %d images, %d prototypes" % (len(pages), len(graphs), len(images), len(protos)))
-
 
 if __name__ == "__main__":
     main()
