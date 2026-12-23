@@ -1,7 +1,0 @@
-.git
-.github
-site
-_game
-**/__pycache__
-**/*.pyc
-.env
