@@ -1,0 +1,10 @@
+services:
+  wiki:
+    build:
+      context: .
+      args:
+        GAME_REF: master
+    image: panta-rhei-wiki:latest
+    ports:
+      - "8080:80"
+    restart: unless-stopped
